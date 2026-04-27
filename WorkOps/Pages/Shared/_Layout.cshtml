@@ -1,4 +1,6 @@
 @using System.Security.Claims
+@using System.Text.Json
+@using WorkOps.Services
 @{
     // Pages set ViewData["LeftNav"] = kanban | projectList | create so the layout does not depend on route quirks.
     var leftNav = ViewData["LeftNav"] as string;
@@ -37,6 +39,9 @@
         isNavCreateIssue = routePage.Contains("Issues/Create", StringComparison.OrdinalIgnoreCase)
             || pathNoQuery.StartsWith("/Issues/Create", StringComparison.OrdinalIgnoreCase);
     }
+    var toastSuccess = TempData[UiToastExtensions.SuccessKey] as string;
+    var toastError = TempData[UiToastExtensions.ErrorKey] as string;
+    var toastInfo = TempData[UiToastExtensions.InfoKey] as string;
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -126,6 +131,7 @@
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
     <script>
         (function () {
@@ -155,6 +161,54 @@
             });
         </script>
     }
+    <script>
+        (function () {
+            var queue = [];
+            var pushToast = function (icon, title) {
+                if (!title || !title.trim()) return;
+                queue.push({ icon: icon, title: title.trim() });
+            };
+
+            pushToast('success', @Html.Raw(JsonSerializer.Serialize(toastSuccess)));
+            pushToast('error', @Html.Raw(JsonSerializer.Serialize(toastError)));
+            pushToast('info', @Html.Raw(JsonSerializer.Serialize(toastInfo)));
+
+            var collectTexts = function (selector) {
+                return Array.prototype.slice.call(document.querySelectorAll(selector))
+                    .map(function (el) { return (el.textContent || '').trim(); })
+                    .filter(function (txt) { return txt.length > 0; });
+            };
+
+            var validationMessages = []
+                .concat(collectTexts('.validation-summary-errors li'))
+                .concat(collectTexts('.validation-summary-errors'))
+                .concat(collectTexts('.field-validation-error'))
+                .concat(collectTexts('.text-danger.field-validation-error'));
+
+            validationMessages.forEach(function (msg) {
+                if (msg !== 'Please correct the following errors:') {
+                    pushToast('error', msg);
+                }
+            });
+
+            var seen = new Set();
+            queue.forEach(function (t) {
+                var key = t.icon + '|' + t.title;
+                if (seen.has(key)) return;
+                seen.add(key);
+
+                Swal.fire({
+                    toast: true,
+                    position: 'top-end',
+                    icon: t.icon,
+                    title: t.title,
+                    showConfirmButton: false,
+                    timer: 3500,
+                    timerProgressBar: true
+                });
+            });
+        })();
+    </script>
 
     @await RenderSectionAsync("Scripts", required: false)
 </body>

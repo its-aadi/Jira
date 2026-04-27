@@ -37,6 +37,16 @@ public class LoginModel : PageModel
             return RedirectToLocalOrDashboard();
         }
 
+        if (Expired)
+        {
+            TempData.SetError("You were signed out after a period of inactivity. Log in to continue.");
+        }
+
+        if (Registered)
+        {
+            TempData.SetSuccess("Account created successfully. You can log in now.");
+        }
+
         return Page();
     }
 
@@ -50,14 +60,18 @@ public class LoginModel : PageModel
         var isValid = await _repository.ValidateUserCredentialsAsync(Input.Email, Input.Password);
         if (!isValid)
         {
-            ModelState.AddModelError(string.Empty, "Invalid email or password.");
+            const string invalidCredentials = "Invalid email or password.";
+            ModelState.AddModelError(string.Empty, invalidCredentials);
+            TempData.SetError(invalidCredentials);
             return Page();
         }
 
         var userId = await _repository.GetUserIdByEmailAsync(Input.Email);
         if (userId is null)
         {
-            ModelState.AddModelError(string.Empty, "Invalid email or password.");
+            const string invalidCredentials = "Invalid email or password.";
+            ModelState.AddModelError(string.Empty, invalidCredentials);
+            TempData.SetError(invalidCredentials);
             return Page();
         }
 
@@ -68,6 +82,7 @@ public class LoginModel : PageModel
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
         var sessionId = await _repository.CreateUserSessionAsync(userId.Value, hash, ua, ip);
         _jwtTokenService.SetAuthCookies(HttpContext, userId.Value, email, sessionId, rawRefresh, Input.RememberMe);
+        TempData.SetSuccess("Logged in successfully.");
 
         return RedirectToLocalOrDashboard();
     }

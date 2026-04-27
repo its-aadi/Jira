@@ -28,7 +28,6 @@ IF OBJECT_ID(N'dbo.TR_Users_Audit', N'TR') IS NOT NULL DROP TRIGGER dbo.TR_Users
 IF OBJECT_ID(N'dbo.TR_Projects_Audit', N'TR') IS NOT NULL DROP TRIGGER dbo.TR_Projects_Audit;
 IF OBJECT_ID(N'dbo.TR_Issues_Audit', N'TR') IS NOT NULL DROP TRIGGER dbo.TR_Issues_Audit;
 IF OBJECT_ID(N'dbo.TR_Comments_Audit', N'TR') IS NOT NULL DROP TRIGGER dbo.TR_Comments_Audit;
-IF OBJECT_ID(N'dbo.AuditFieldChanges', N'U') IS NOT NULL DROP TABLE dbo.AuditFieldChanges;
 IF OBJECT_ID(N'dbo.AuditEvents', N'U') IS NOT NULL DROP TABLE dbo.AuditEvents;
 IF OBJECT_ID(N'dbo.Comments', N'U') IS NOT NULL DROP TABLE dbo.Comments;
 IF OBJECT_ID(N'dbo.IssueParentLinks', N'U') IS NOT NULL DROP TABLE dbo.IssueParentLinks;
@@ -155,6 +154,9 @@ CREATE TABLE dbo.AuditEvents
     ActionType     NVARCHAR(16)         NOT NULL,      -- Create, Update, Delete, StatusChange, Login
     ActorUserId    INT                  NULL,          -- null for system/background actions
     Description    NVARCHAR(400)        NULL,
+    FieldName      NVARCHAR(128)        NULL,
+    OldValue       NVARCHAR(MAX)        NULL,
+    NewValue       NVARCHAR(MAX)        NULL,
     CorrelationId  UNIQUEIDENTIFIER     NULL,
     IpAddress      NVARCHAR(64)         NULL,
     UserAgent      NVARCHAR(256)        NULL,
@@ -163,19 +165,6 @@ CREATE TABLE dbo.AuditEvents
     CONSTRAINT FK_AuditEvents_Users_ActorUserId FOREIGN KEY (ActorUserId) REFERENCES dbo.Users(Id),
     CONSTRAINT CK_AuditEvents_EntityType CHECK (EntityType IN (N'User', N'Project', N'Issue', N'Comment')),
     CONSTRAINT CK_AuditEvents_ActionType CHECK (ActionType IN (N'Create', N'Update', N'Delete', N'StatusChange', N'Login'))
-);
-GO
-
-CREATE TABLE dbo.AuditFieldChanges
-(
-    Id             BIGINT IDENTITY(1,1) NOT NULL,
-    AuditEventId   BIGINT               NOT NULL,
-    FieldName      NVARCHAR(128)        NOT NULL,
-    OldValue       NVARCHAR(MAX)        NULL,
-    NewValue       NVARCHAR(MAX)        NULL,
-    CONSTRAINT PK_AuditFieldChanges PRIMARY KEY CLUSTERED (Id),
-    CONSTRAINT FK_AuditFieldChanges_AuditEvents_AuditEventId
-        FOREIGN KEY (AuditEventId) REFERENCES dbo.AuditEvents(Id) ON DELETE CASCADE
 );
 GO
 
@@ -238,9 +227,14 @@ BEGIN
         INNER JOIN deleted d ON d.Id = i.Id
     ) src;
 
-    INSERT INTO dbo.AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+    INSERT INTO dbo.AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue)
     SELECT
-        e.AuditEventId,
+        N'User',
+        e.EntityId,
+        e.ActionType,
+        NULL,
+        N'User fields changed.',
+        SYSUTCDATETIME(),
         x.FieldName,
         x.OldValue,
         x.NewValue
@@ -299,9 +293,14 @@ BEGIN
         INNER JOIN deleted d ON d.Id = i.Id
     ) src;
 
-    INSERT INTO dbo.AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+    INSERT INTO dbo.AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue)
     SELECT
-        e.AuditEventId,
+        N'Project',
+        e.EntityId,
+        e.ActionType,
+        NULL,
+        N'Project fields changed.',
+        SYSUTCDATETIME(),
         x.FieldName,
         x.OldValue,
         x.NewValue
@@ -363,9 +362,14 @@ BEGIN
         INNER JOIN deleted d ON d.Id = i.Id
     ) src;
 
-    INSERT INTO dbo.AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+    INSERT INTO dbo.AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue)
     SELECT
-        e.AuditEventId,
+        N'Issue',
+        e.EntityId,
+        e.ActionType,
+        NULL,
+        N'Issue fields changed.',
+        SYSUTCDATETIME(),
         x.FieldName,
         x.OldValue,
         x.NewValue
@@ -430,9 +434,14 @@ BEGIN
         INNER JOIN deleted d ON d.Id = i.Id
     ) src;
 
-    INSERT INTO dbo.AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+    INSERT INTO dbo.AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue)
     SELECT
-        e.AuditEventId,
+        N'Comment',
+        e.EntityId,
+        e.ActionType,
+        NULL,
+        N'Comment fields changed.',
+        SYSUTCDATETIME(),
         x.FieldName,
         x.OldValue,
         x.NewValue
@@ -464,7 +473,6 @@ CREATE INDEX IX_Comments_IssueId_CreatedUtc ON dbo.Comments(IssueId, CreatedUtc 
 CREATE INDEX IX_AuditEvents_Entity ON dbo.AuditEvents(EntityType, EntityId, CreatedUtc DESC);
 CREATE INDEX IX_AuditEvents_ActorUserId_CreatedUtc ON dbo.AuditEvents(ActorUserId, CreatedUtc DESC);
 CREATE INDEX IX_AuditEvents_CorrelationId ON dbo.AuditEvents(CorrelationId) WHERE CorrelationId IS NOT NULL;
-CREATE INDEX IX_AuditFieldChanges_AuditEventId ON dbo.AuditFieldChanges(AuditEventId);
 GO
 
 /* Optional baseline seed data

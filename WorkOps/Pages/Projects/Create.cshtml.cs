@@ -31,11 +31,13 @@ public class CreateModel : PageModel
         try
         {
             var projectId = await _repository.CreateProjectAsync(Input);
+            TempData.SetSuccess("Project created successfully.");
             return RedirectToPage("/Projects/Details", new { id = projectId });
         }
         catch (InvalidOperationException ex)
         {
             ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.Key)}", ex.Message);
+            TempData.SetError(ex.Message);
             return Page();
         }
     }

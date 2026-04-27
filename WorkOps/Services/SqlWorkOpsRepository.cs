@@ -35,6 +35,54 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return int.TryParse(s, out var id) && id > 0 ? id : null;
     }
 
+    private async Task ApplyAuditSessionContextAsync(SqlConnection connection)
+    {
+        await EnsureAuditEventsMergedColumnsAsync(connection);
+
+        var http = _httpContextAccessor.HttpContext;
+        var actorUserId = GetActorUserId();
+        Guid? correlationId = null;
+        if (http is not null && Guid.TryParse(http.TraceIdentifier, out var parsed))
+        {
+            correlationId = parsed;
+        }
+
+        var ipAddress = http?.Connection.RemoteIpAddress?.ToString();
+        var userAgent = http?.Request.Headers.UserAgent.ToString();
+
+        const string sql = "EXEC sp_set_session_context @key=@Key, @value=@Value, @read_only=0;";
+        async Task SetAsync(string key, object? value)
+        {
+            await using var cmd = new SqlCommand(sql, connection);
+            cmd.Parameters.AddWithValue("@Key", key);
+            cmd.Parameters.AddWithValue("@Value", value ?? DBNull.Value);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await SetAsync("ActorUserId", actorUserId);
+        await SetAsync("CorrelationId", correlationId);
+        await SetAsync("IpAddress", ipAddress);
+        await SetAsync("UserAgent", userAgent);
+    }
+
+    private static async Task EnsureAuditEventsMergedColumnsAsync(SqlConnection connection)
+    {
+        const string sql = """
+            IF OBJECT_ID(N'dbo.AuditEvents', N'U') IS NOT NULL
+            BEGIN
+                IF COL_LENGTH('dbo.AuditEvents', 'FieldName') IS NULL
+                    ALTER TABLE dbo.AuditEvents ADD FieldName NVARCHAR(128) NULL;
+                IF COL_LENGTH('dbo.AuditEvents', 'OldValue') IS NULL
+                    ALTER TABLE dbo.AuditEvents ADD OldValue NVARCHAR(MAX) NULL;
+                IF COL_LENGTH('dbo.AuditEvents', 'NewValue') IS NULL
+                    ALTER TABLE dbo.AuditEvents ADD NewValue NVARCHAR(MAX) NULL;
+            END;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
     public async Task InitializeAsync()
     {
         await CreateDatabaseIfNeededAsync();
@@ -168,6 +216,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
 
         var key = input.Key.Trim().ToUpperInvariant();
 
@@ -184,8 +233,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         const string insertSql = """
             INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
-            OUTPUT INSERTED.Id
-            VALUES (@Key, @Name, @Description, @LeadUserId, @CreatedBy, @UpdatedBy, SYSUTCDATETIME(), SYSUTCDATETIME());
+            VALUES (@Key, @Name, @Description, @LeadUserId, @CreatedBy, NULL, SYSUTCDATETIME(), NULL);
+            SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
         await using var command = new SqlCommand(insertSql, connection);
@@ -194,7 +243,6 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@Description", input.Description.Trim());
         command.Parameters.AddWithValue("@LeadUserId", leadUserId);
         command.Parameters.AddWithValue("@CreatedBy", by);
-        command.Parameters.AddWithValue("@UpdatedBy", by);
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
@@ -232,6 +280,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
 
         var leadUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Lead.Trim());
         var by = (object?)GetActorUserId() ?? DBNull.Value;
@@ -239,7 +288,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         const string sql = """
             UPDATE Projects
             SET [Name] = @Name, [Description] = @Description, LeadUserId = @LeadUserId, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
-            WHERE Id = @Id AND IsActive = 1;
+            WHERE Id = @Id
+              AND IsActive = 1
+              AND (
+                    ISNULL([Name], N'') <> ISNULL(@Name, N'')
+                 OR ISNULL([Description], N'') <> ISNULL(@Description, N'')
+                 OR ISNULL(LeadUserId, -1) <> ISNULL(@LeadUserId, -1)
+              );
             """;
 
         await using var command = new SqlCommand(sql, connection);
@@ -272,6 +327,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
 
         var email = input.Email.Trim().ToLowerInvariant();
 
@@ -285,8 +341,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         const string insertSql = """
             INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            OUTPUT INSERTED.Id
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), SYSUTCDATETIME(), NULL, NULL);
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), NULL, NULL, NULL);
+            SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
         await using var command = new SqlCommand(insertSql, connection);
@@ -297,7 +353,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         var newId = Convert.ToInt32(await command.ExecuteScalarAsync());
 
         const string selfAuditSql = """
-            UPDATE Users SET CreatedBy = Id, UpdatedBy = Id, UpdatedUtc = SYSUTCDATETIME() WHERE Id = @Id;
+            UPDATE Users SET CreatedBy = Id WHERE Id = @Id AND CreatedBy IS NULL;
             """;
         await using var up = new SqlCommand(selfAuditSql, connection);
         up.Parameters.AddWithValue("@Id", newId);
@@ -427,12 +483,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         var id = Guid.NewGuid();
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
 
         var by = (object?)GetActorUserId() ?? (object)userId;
 
         const string sql = """
             INSERT INTO UserSessions (Id, UserId, RefreshTokenHash, LastActivityUtc, CreatedUtc, UpdatedUtc, UserAgent, IpAddress, CreatedBy, UpdatedBy)
-            VALUES (@Id, @UserId, @Hash, SYSUTCDATETIME(), SYSUTCDATETIME(), SYSUTCDATETIME(), @UserAgent, @Ip, @By, @By);
+            VALUES (@Id, @UserId, @Hash, SYSUTCDATETIME(), SYSUTCDATETIME(), NULL, @UserAgent, @Ip, @By, NULL);
             """;
 
         await using var command = new SqlCommand(sql, connection);
@@ -479,12 +536,15 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
         var by = (object?)GetActorUserId() ?? DBNull.Value;
 
         const string sql = """
             UPDATE UserSessions
             SET LastActivityUtc = @Last, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
-            WHERE Id = @Id AND RevokedUtc IS NULL;
+            WHERE Id = @Id
+              AND RevokedUtc IS NULL
+              AND LastActivityUtc <> @Last;
             """;
 
         await using var command = new SqlCommand(sql, connection);
@@ -498,12 +558,18 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
         var by = (object?)GetActorUserId() ?? DBNull.Value;
 
         const string sql = """
             UPDATE UserSessions
             SET RefreshTokenHash = @Hash, LastActivityUtc = @Last, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
-            WHERE Id = @Id AND RevokedUtc IS NULL;
+            WHERE Id = @Id
+              AND RevokedUtc IS NULL
+              AND (
+                    RefreshTokenHash <> @Hash
+                 OR LastActivityUtc <> @Last
+              );
             """;
 
         await using var command = new SqlCommand(sql, connection);
@@ -518,6 +584,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
         var by = (object?)GetActorUserId() ?? DBNull.Value;
 
         const string sql = """
@@ -542,7 +609,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                    i.IssueType, i.Priority, i.Status,
                    CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName,
                    CONCAT(ur.FirstName, ' ', ur.LastName) AS ReporterName,
-                   i.StoryPoints, i.CreatedUtc, i.UpdatedUtc,
+                   i.StoryPoints, i.CreatedUtc, ISNULL(i.UpdatedUtc, i.CreatedUtc),
                    pl.ParentIssueId, parent.IssueKey, parent.Title, parent.IssueType
             FROM Issues i
             INNER JOIN Projects p ON p.Id = i.ProjectId
@@ -729,6 +796,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
 
         try
@@ -743,9 +811,9 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             const string insertSql = """
                 INSERT INTO Issues
                 (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, Status, AssigneeUserId, ReporterUserId, StoryPoints, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-                OUTPUT INSERTED.Id
                 VALUES
-                (@ProjectId, @IssueKey, @Title, @Summary, @Description, @IssueType, @Priority, @Status, @AssigneeUserId, @ReporterUserId, @StoryPoints, SYSUTCDATETIME(), SYSUTCDATETIME(), @By, @By);
+                (@ProjectId, @IssueKey, @Title, @Summary, @Description, @IssueType, @Priority, @Status, @AssigneeUserId, @ReporterUserId, @StoryPoints, SYSUTCDATETIME(), NULL, @By, NULL);
+                SELECT CAST(SCOPE_IDENTITY() AS INT);
                 """;
 
             await using var command = new SqlCommand(insertSql, connection, transaction);
@@ -768,7 +836,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             {
                 const string linkSql = """
                     INSERT INTO IssueParentLinks (ChildIssueId, ParentIssueId, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-                    VALUES (@Child, @Parent, SYSUTCDATETIME(), SYSUTCDATETIME(), @By, @By);
+                    VALUES (@Child, @Parent, SYSUTCDATETIME(), NULL, @By, NULL);
                     """;
                 await using var linkCmd = new SqlCommand(linkSql, connection, transaction);
                 linkCmd.Parameters.AddWithValue("@Child", issueId);
@@ -791,12 +859,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
         var by = (object?)GetActorUserId() ?? DBNull.Value;
 
         const string sql = """
             UPDATE Issues
             SET Status = @Status, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
-            WHERE Id = @Id;
+            WHERE Id = @Id AND ISNULL(Status, N'') <> ISNULL(@Status, N'');
             """;
 
         await using var command = new SqlCommand(sql, connection);
@@ -810,6 +879,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
 
         var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Assignee.Trim());
         var by = (object?)GetActorUserId() ?? DBNull.Value;
@@ -826,7 +896,17 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 StoryPoints = @StoryPoints,
                 UpdatedUtc = SYSUTCDATETIME(),
                 UpdatedBy = @UpdatedBy
-            WHERE Id = @Id;
+            WHERE Id = @Id
+              AND (
+                    ISNULL(Title, N'') <> ISNULL(@Title, N'')
+                 OR ISNULL(Summary, N'') <> ISNULL(@Summary, N'')
+                 OR ISNULL([Description], N'') <> ISNULL(@Description, N'')
+                 OR ISNULL(IssueType, N'') <> ISNULL(@IssueType, N'')
+                 OR ISNULL(Priority, N'') <> ISNULL(@Priority, N'')
+                 OR ISNULL(Status, N'') <> ISNULL(@Status, N'')
+                 OR ISNULL(AssigneeUserId, -1) <> ISNULL(@AssigneeUserId, -1)
+                 OR ISNULL(StoryPoints, -2147483648) <> ISNULL(@StoryPoints, -2147483648)
+              );
             """;
 
         await using var command = new SqlCommand(sql, connection);
@@ -847,13 +927,14 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
 
         var authorUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Author.Trim());
         var cBy = (object)authorUserId;
 
         const string sql = """
             INSERT INTO Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@IssueId, @AuthorUserId, @Body, SYSUTCDATETIME(), SYSUTCDATETIME(), @CBy, @CBy);
+            VALUES (@IssueId, @AuthorUserId, @Body, SYSUTCDATETIME(), NULL, @CBy, NULL);
 
             UPDATE Issues SET UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @IBy WHERE Id = @IssueId;
             """;
@@ -967,7 +1048,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         const string sql = """
             SELECT i.Id, i.IssueKey, i.Title, i.Summary, p.[Key], i.Priority, i.Status, i.IssueType,
-                   CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName, i.AssigneeUserId, i.UpdatedUtc
+                   CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName, i.AssigneeUserId, ISNULL(i.UpdatedUtc, i.CreatedUtc) AS UpdatedUtc
             FROM Issues i
             INNER JOIN Projects p ON p.Id = i.ProjectId
             INNER JOIN Users ua ON ua.Id = i.AssigneeUserId
@@ -1056,7 +1137,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     PasswordHash NVARCHAR(255) NOT NULL,
                     IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive DEFAULT (1),
                     CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Users_CreatedUtc DEFAULT (SYSUTCDATETIME()),
-                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Users_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
                     CreatedBy INT NULL,
                     UpdatedBy INT NULL,
                     CONSTRAINT FK_Users_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
@@ -1075,7 +1156,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     LeadUserId INT NOT NULL,
                     IsActive BIT NOT NULL CONSTRAINT DF_Projects_IsActive DEFAULT (1),
                     CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_CreatedUtc DEFAULT (SYSUTCDATETIME()),
-                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
                     CreatedBy INT NULL,
                     UpdatedBy INT NULL,
                     CONSTRAINT FK_Projects_Users_Lead FOREIGN KEY (LeadUserId) REFERENCES Users(Id),
@@ -1101,7 +1182,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     ReporterUserId INT NOT NULL,
                     StoryPoints INT NULL,
                     CreatedUtc DATETIME2 NOT NULL,
-                    UpdatedUtc DATETIME2 NOT NULL,
+                    UpdatedUtc DATETIME2 NULL,
                     CreatedBy INT NULL,
                     UpdatedBy INT NULL,
                     CONSTRAINT FK_Issues_Projects FOREIGN KEY (ProjectId) REFERENCES Projects(Id),
@@ -1119,7 +1200,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     ChildIssueId INT NOT NULL PRIMARY KEY,
                     ParentIssueId INT NOT NULL,
                     CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_IssueParentLinks_Created DEFAULT (SYSUTCDATETIME()),
-                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_IssueParentLinks_Updated DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
                     CreatedBy INT NULL,
                     UpdatedBy INT NULL,
                     CONSTRAINT FK_IssueParentLinks_Child FOREIGN KEY (ChildIssueId) REFERENCES Issues(Id) ON DELETE CASCADE,
@@ -1155,7 +1236,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     AuthorUserId INT NOT NULL,
                     Body NVARCHAR(MAX) NOT NULL,
                     CreatedUtc DATETIME2 NOT NULL,
-                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Comments_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
                     CreatedBy INT NULL,
                     UpdatedBy INT NULL,
                     CONSTRAINT FK_Comments_Issues FOREIGN KEY (IssueId) REFERENCES Issues(Id),
@@ -1175,6 +1256,9 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     ActionType NVARCHAR(16) NOT NULL,
                     ActorUserId INT NULL,
                     Description NVARCHAR(400) NULL,
+                    FieldName NVARCHAR(128) NULL,
+                    OldValue NVARCHAR(MAX) NULL,
+                    NewValue NVARCHAR(MAX) NULL,
                     CorrelationId UNIQUEIDENTIFIER NULL,
                     IpAddress NVARCHAR(64) NULL,
                     UserAgent NVARCHAR(256) NULL,
@@ -1185,18 +1269,43 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 );
             END;
 
-            IF OBJECT_ID(N'AuditFieldChanges', N'U') IS NULL
+            IF COL_LENGTH('dbo.AuditEvents', 'FieldName') IS NULL
+                ALTER TABLE dbo.AuditEvents ADD FieldName NVARCHAR(128) NULL;
+            IF COL_LENGTH('dbo.AuditEvents', 'OldValue') IS NULL
+                ALTER TABLE dbo.AuditEvents ADD OldValue NVARCHAR(MAX) NULL;
+            IF COL_LENGTH('dbo.AuditEvents', 'NewValue') IS NULL
+                ALTER TABLE dbo.AuditEvents ADD NewValue NVARCHAR(MAX) NULL;
+
+            -- Defensive re-check before trigger recreation: make sure AuditEvents has merged-change columns.
+            IF COL_LENGTH('dbo.AuditEvents', 'FieldName') IS NULL
+                ALTER TABLE dbo.AuditEvents ADD FieldName NVARCHAR(128) NULL;
+            IF COL_LENGTH('dbo.AuditEvents', 'OldValue') IS NULL
+                ALTER TABLE dbo.AuditEvents ADD OldValue NVARCHAR(MAX) NULL;
+            IF COL_LENGTH('dbo.AuditEvents', 'NewValue') IS NULL
+                ALTER TABLE dbo.AuditEvents ADD NewValue NVARCHAR(MAX) NULL;
+
+            IF OBJECT_ID(N'AuditFieldChanges', N'U') IS NOT NULL
             BEGIN
-                CREATE TABLE AuditFieldChanges
-                (
-                    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
-                    AuditEventId BIGINT NOT NULL,
-                    FieldName NVARCHAR(128) NOT NULL,
-                    OldValue NVARCHAR(MAX) NULL,
-                    NewValue NVARCHAR(MAX) NULL,
-                    CONSTRAINT FK_AuditFieldChanges_AuditEvents_AuditEventId
-                        FOREIGN KEY (AuditEventId) REFERENCES AuditEvents(Id) ON DELETE CASCADE
-                );
+                EXEC(N'
+                    INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue, CorrelationId, IpAddress, UserAgent)
+                    SELECT
+                        ae.EntityType,
+                        ae.EntityId,
+                        ae.ActionType,
+                        ae.ActorUserId,
+                        ae.[Description],
+                        ae.CreatedUtc,
+                        afc.FieldName,
+                        afc.OldValue,
+                        afc.NewValue,
+                        ae.CorrelationId,
+                        ae.IpAddress,
+                        ae.UserAgent
+                    FROM AuditFieldChanges afc
+                    INNER JOIN AuditEvents ae ON ae.Id = afc.AuditEventId;
+                ');
+
+                DROP TABLE AuditFieldChanges;
             END;
 
             IF OBJECT_ID(N'UserSessions', N'U') IS NULL
@@ -1208,7 +1317,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     RefreshTokenHash NVARCHAR(128) NOT NULL,
                     LastActivityUtc DATETIME2(3) NOT NULL,
                     CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_UserSessions_CreatedUtc DEFAULT (SYSUTCDATETIME()),
-                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_UserSessions_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
                     RevokedUtc DATETIME2(3) NULL,
                     UserAgent NVARCHAR(256) NULL,
                     IpAddress NVARCHAR(64) NULL,
@@ -1241,13 +1350,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             IF COL_LENGTH('Users', 'IsActive') IS NULL
                 ALTER TABLE Users ADD IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive_Rtm DEFAULT(1);
             IF COL_LENGTH('Users', 'UpdatedUtc') IS NULL
-                ALTER TABLE Users ADD UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Users_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+                ALTER TABLE Users ADD UpdatedUtc DATETIME2(3) NULL;
             IF COL_LENGTH('Projects', 'IsActive') IS NULL
                 ALTER TABLE Projects ADD IsActive BIT NOT NULL CONSTRAINT DF_Projects_IsActive_Rtm DEFAULT(1);
             IF COL_LENGTH('Projects', 'CreatedUtc') IS NULL
                 ALTER TABLE Projects ADD CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_CreatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
             IF COL_LENGTH('Projects', 'UpdatedUtc') IS NULL
-                ALTER TABLE Projects ADD UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+                ALTER TABLE Projects ADD UpdatedUtc DATETIME2(3) NULL;
 
             /* Row audit: CreatedBy / UpdatedBy (INT NULL) + missing timestamps on child tables. */
             IF COL_LENGTH('Users', 'CreatedBy') IS NULL ALTER TABLE Users ADD CreatedBy INT NULL;
@@ -1278,8 +1387,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 ALTER TABLE Issues ADD CONSTRAINT FK_Issues_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
 
             IF COL_LENGTH('IssueParentLinks', 'UpdatedUtc') IS NULL
-                ALTER TABLE IssueParentLinks ADD UpdatedUtc DATETIME2(3) NOT NULL
-                    CONSTRAINT DF_IssueParentLinks_Updated DEFAULT (SYSUTCDATETIME());
+                ALTER TABLE IssueParentLinks ADD UpdatedUtc DATETIME2(3) NULL;
             IF COL_LENGTH('IssueParentLinks', 'CreatedBy') IS NULL ALTER TABLE IssueParentLinks ADD CreatedBy INT NULL;
             IF COL_LENGTH('IssueParentLinks', 'UpdatedBy') IS NULL ALTER TABLE IssueParentLinks ADD UpdatedBy INT NULL;
             IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_IssueParentLinks_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'IssueParentLinks'))
@@ -1290,8 +1398,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 ALTER TABLE IssueParentLinks ADD CONSTRAINT FK_IssueParentLinks_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
 
             IF COL_LENGTH('Comments', 'UpdatedUtc') IS NULL
-                ALTER TABLE Comments ADD UpdatedUtc DATETIME2(3) NOT NULL
-                    CONSTRAINT DF_Comments_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+                ALTER TABLE Comments ADD UpdatedUtc DATETIME2(3) NULL;
             IF COL_LENGTH('Comments', 'CreatedBy') IS NULL ALTER TABLE Comments ADD CreatedBy INT NULL;
             IF COL_LENGTH('Comments', 'UpdatedBy') IS NULL ALTER TABLE Comments ADD UpdatedBy INT NULL;
             IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Comments_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'Comments'))
@@ -1302,8 +1409,91 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 ALTER TABLE Comments ADD CONSTRAINT FK_Comments_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
 
             IF COL_LENGTH('UserSessions', 'UpdatedUtc') IS NULL
-                ALTER TABLE UserSessions ADD UpdatedUtc DATETIME2(3) NOT NULL
-                    CONSTRAINT DF_UserSessions_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+                ALTER TABLE UserSessions ADD UpdatedUtc DATETIME2(3) NULL;
+
+            /* UpdatedUtc rule: NULL on INSERT, set only on UPDATE. */
+            IF OBJECT_ID(N'Users', N'U') IS NOT NULL
+            BEGIN
+                DECLARE @UsersUpdatedDef sysname;
+                SELECT @UsersUpdatedDef = d.name
+                FROM sys.default_constraints d
+                INNER JOIN sys.columns c ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id
+                WHERE c.object_id = OBJECT_ID(N'Users') AND c.name = N'UpdatedUtc';
+                IF @UsersUpdatedDef IS NOT NULL
+                BEGIN
+                    DECLARE @DropUsersUpdatedSql NVARCHAR(400);
+                    SET @DropUsersUpdatedSql = N'ALTER TABLE Users DROP CONSTRAINT [' + @UsersUpdatedDef + N']';
+                    EXEC(@DropUsersUpdatedSql);
+                END;
+                ALTER TABLE Users ALTER COLUMN UpdatedUtc DATETIME2(3) NULL;
+            END;
+
+            IF OBJECT_ID(N'Projects', N'U') IS NOT NULL
+            BEGIN
+                DECLARE @ProjectsUpdatedDef sysname;
+                SELECT @ProjectsUpdatedDef = d.name
+                FROM sys.default_constraints d
+                INNER JOIN sys.columns c ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id
+                WHERE c.object_id = OBJECT_ID(N'Projects') AND c.name = N'UpdatedUtc';
+                IF @ProjectsUpdatedDef IS NOT NULL
+                BEGIN
+                    DECLARE @DropProjectsUpdatedSql NVARCHAR(400);
+                    SET @DropProjectsUpdatedSql = N'ALTER TABLE Projects DROP CONSTRAINT [' + @ProjectsUpdatedDef + N']';
+                    EXEC(@DropProjectsUpdatedSql);
+                END;
+                ALTER TABLE Projects ALTER COLUMN UpdatedUtc DATETIME2(3) NULL;
+            END;
+
+            IF OBJECT_ID(N'Issues', N'U') IS NOT NULL
+                ALTER TABLE Issues ALTER COLUMN UpdatedUtc DATETIME2 NULL;
+
+            IF OBJECT_ID(N'IssueParentLinks', N'U') IS NOT NULL
+            BEGIN
+                DECLARE @IssueParentLinksUpdatedDef sysname;
+                SELECT @IssueParentLinksUpdatedDef = d.name
+                FROM sys.default_constraints d
+                INNER JOIN sys.columns c ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id
+                WHERE c.object_id = OBJECT_ID(N'IssueParentLinks') AND c.name = N'UpdatedUtc';
+                IF @IssueParentLinksUpdatedDef IS NOT NULL
+                BEGIN
+                    DECLARE @DropIssueParentLinksUpdatedSql NVARCHAR(400);
+                    SET @DropIssueParentLinksUpdatedSql = N'ALTER TABLE IssueParentLinks DROP CONSTRAINT [' + @IssueParentLinksUpdatedDef + N']';
+                    EXEC(@DropIssueParentLinksUpdatedSql);
+                END;
+                ALTER TABLE IssueParentLinks ALTER COLUMN UpdatedUtc DATETIME2(3) NULL;
+            END;
+
+            IF OBJECT_ID(N'Comments', N'U') IS NOT NULL
+            BEGIN
+                DECLARE @CommentsUpdatedDef sysname;
+                SELECT @CommentsUpdatedDef = d.name
+                FROM sys.default_constraints d
+                INNER JOIN sys.columns c ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id
+                WHERE c.object_id = OBJECT_ID(N'Comments') AND c.name = N'UpdatedUtc';
+                IF @CommentsUpdatedDef IS NOT NULL
+                BEGIN
+                    DECLARE @DropCommentsUpdatedSql NVARCHAR(400);
+                    SET @DropCommentsUpdatedSql = N'ALTER TABLE Comments DROP CONSTRAINT [' + @CommentsUpdatedDef + N']';
+                    EXEC(@DropCommentsUpdatedSql);
+                END;
+                ALTER TABLE Comments ALTER COLUMN UpdatedUtc DATETIME2(3) NULL;
+            END;
+
+            IF OBJECT_ID(N'UserSessions', N'U') IS NOT NULL
+            BEGIN
+                DECLARE @UserSessionsUpdatedDef2 sysname;
+                SELECT @UserSessionsUpdatedDef2 = d.name
+                FROM sys.default_constraints d
+                INNER JOIN sys.columns c ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id
+                WHERE c.object_id = OBJECT_ID(N'UserSessions') AND c.name = N'UpdatedUtc';
+                IF @UserSessionsUpdatedDef2 IS NOT NULL
+                BEGIN
+                    DECLARE @DropUserSessionsUpdatedSql NVARCHAR(400);
+                    SET @DropUserSessionsUpdatedSql = N'ALTER TABLE UserSessions DROP CONSTRAINT [' + @UserSessionsUpdatedDef2 + N']';
+                    EXEC(@DropUserSessionsUpdatedSql);
+                END;
+                ALTER TABLE UserSessions ALTER COLUMN UpdatedUtc DATETIME2(3) NULL;
+            END;
             IF COL_LENGTH('UserSessions', 'CreatedBy') IS NULL ALTER TABLE UserSessions ADD CreatedBy INT NULL;
             IF COL_LENGTH('UserSessions', 'UpdatedBy') IS NULL ALTER TABLE UserSessions ADD UpdatedBy INT NULL;
             IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_UserSessions_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'UserSessions'))
@@ -1328,38 +1518,49 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
                         DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
 
-                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, CorrelationId, IpAddress, UserAgent)
                         OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
                         SELECT
                             N''User'',
                             src.EntityId,
                             src.ActionType,
-                            NULL,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), src.ActorUserId),
                             src.[Description],
-                            SYSUTCDATETIME()
+                            SYSUTCDATETIME(),
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM
                         (
-                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''User created.'' AS [Description]
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''User created.'' AS [Description], i.CreatedBy AS ActorUserId
                             FROM inserted i
                             LEFT JOIN deleted d ON d.Id = i.Id
                             WHERE d.Id IS NULL
                             UNION ALL
-                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''User deleted.'' AS [Description]
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''User deleted.'' AS [Description], d.UpdatedBy AS ActorUserId
                             FROM deleted d
                             LEFT JOIN inserted i ON i.Id = d.Id
                             WHERE i.Id IS NULL
                             UNION ALL
-                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''User updated.'' AS [Description]
+                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''User updated.'' AS [Description], i.UpdatedBy AS ActorUserId
                             FROM inserted i
                             INNER JOIN deleted d ON d.Id = i.Id
                         ) src;
 
-                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue, CorrelationId, IpAddress, UserAgent)
                         SELECT
-                            e.AuditEventId,
+                            N''User'',
+                            e.EntityId,
+                            e.ActionType,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), i.UpdatedBy),
+                            N''User fields changed.'',
+                            SYSUTCDATETIME(),
                             x.FieldName,
                             x.OldValue,
-                            x.NewValue
+                            x.NewValue,
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM inserted i
                         INNER JOIN deleted d ON d.Id = i.Id
                         INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType = N''Update''
@@ -1390,38 +1591,49 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
                         DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
 
-                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, CorrelationId, IpAddress, UserAgent)
                         OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
                         SELECT
                             N''Project'',
                             src.EntityId,
                             src.ActionType,
-                            NULL,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), src.ActorUserId),
                             src.[Description],
-                            SYSUTCDATETIME()
+                            SYSUTCDATETIME(),
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM
                         (
-                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Project created.'' AS [Description]
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Project created.'' AS [Description], i.CreatedBy AS ActorUserId
                             FROM inserted i
                             LEFT JOIN deleted d ON d.Id = i.Id
                             WHERE d.Id IS NULL
                             UNION ALL
-                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Project deleted.'' AS [Description]
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Project deleted.'' AS [Description], d.UpdatedBy AS ActorUserId
                             FROM deleted d
                             LEFT JOIN inserted i ON i.Id = d.Id
                             WHERE i.Id IS NULL
                             UNION ALL
-                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''Project updated.'' AS [Description]
+                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''Project updated.'' AS [Description], i.UpdatedBy AS ActorUserId
                             FROM inserted i
                             INNER JOIN deleted d ON d.Id = i.Id
                         ) src;
 
-                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue, CorrelationId, IpAddress, UserAgent)
                         SELECT
-                            e.AuditEventId,
+                            N''Project'',
+                            e.EntityId,
+                            e.ActionType,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), i.UpdatedBy),
+                            N''Project fields changed.'',
+                            SYSUTCDATETIME(),
                             x.FieldName,
                             x.OldValue,
-                            x.NewValue
+                            x.NewValue,
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM inserted i
                         INNER JOIN deleted d ON d.Id = i.Id
                         INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType = N''Update''
@@ -1452,23 +1664,26 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
                         DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
 
-                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, CorrelationId, IpAddress, UserAgent)
                         OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
                         SELECT
                             N''Issue'',
                             src.EntityId,
                             src.ActionType,
-                            NULL,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), src.ActorUserId),
                             src.[Description],
-                            SYSUTCDATETIME()
+                            SYSUTCDATETIME(),
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM
                         (
-                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Issue created.'' AS [Description]
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Issue created.'' AS [Description], i.CreatedBy AS ActorUserId
                             FROM inserted i
                             LEFT JOIN deleted d ON d.Id = i.Id
                             WHERE d.Id IS NULL
                             UNION ALL
-                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Issue deleted.'' AS [Description]
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Issue deleted.'' AS [Description], d.UpdatedBy AS ActorUserId
                             FROM deleted d
                             LEFT JOIN inserted i ON i.Id = d.Id
                             WHERE i.Id IS NULL
@@ -1476,17 +1691,26 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                             SELECT
                                 i.Id AS EntityId,
                                 CASE WHEN ISNULL(d.[Status], N'''') <> ISNULL(i.[Status], N'''') THEN N''StatusChange'' ELSE N''Update'' END AS ActionType,
-                                CASE WHEN ISNULL(d.[Status], N'''') <> ISNULL(i.[Status], N'''') THEN N''Issue status changed.'' ELSE N''Issue updated.'' END AS [Description]
+                                CASE WHEN ISNULL(d.[Status], N'''') <> ISNULL(i.[Status], N'''') THEN N''Issue status changed.'' ELSE N''Issue updated.'' END AS [Description],
+                                i.UpdatedBy AS ActorUserId
                             FROM inserted i
                             INNER JOIN deleted d ON d.Id = i.Id
                         ) src;
 
-                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue, CorrelationId, IpAddress, UserAgent)
                         SELECT
-                            e.AuditEventId,
+                            N''Issue'',
+                            e.EntityId,
+                            e.ActionType,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), i.UpdatedBy),
+                            N''Issue fields changed.'',
+                            SYSUTCDATETIME(),
                             x.FieldName,
                             x.OldValue,
-                            x.NewValue
+                            x.NewValue,
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM inserted i
                         INNER JOIN deleted d ON d.Id = i.Id
                         INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType IN (N''Update'', N''StatusChange'')
@@ -1523,38 +1747,49 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
                         DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
 
-                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, CorrelationId, IpAddress, UserAgent)
                         OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
                         SELECT
                             N''Comment'',
                             src.EntityId,
                             src.ActionType,
-                            NULL,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), src.ActorUserId),
                             src.[Description],
-                            SYSUTCDATETIME()
+                            SYSUTCDATETIME(),
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM
                         (
-                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Comment created.'' AS [Description]
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Comment created.'' AS [Description], i.CreatedBy AS ActorUserId
                             FROM inserted i
                             LEFT JOIN deleted d ON d.Id = i.Id
                             WHERE d.Id IS NULL
                             UNION ALL
-                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Comment deleted.'' AS [Description]
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Comment deleted.'' AS [Description], d.UpdatedBy AS ActorUserId
                             FROM deleted d
                             LEFT JOIN inserted i ON i.Id = d.Id
                             WHERE i.Id IS NULL
                             UNION ALL
-                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''Comment updated.'' AS [Description]
+                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''Comment updated.'' AS [Description], i.UpdatedBy AS ActorUserId
                             FROM inserted i
                             INNER JOIN deleted d ON d.Id = i.Id
                         ) src;
 
-                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc, FieldName, OldValue, NewValue, CorrelationId, IpAddress, UserAgent)
                         SELECT
-                            e.AuditEventId,
+                            N''Comment'',
+                            e.EntityId,
+                            e.ActionType,
+                            COALESCE(TRY_CONVERT(INT, SESSION_CONTEXT(N''ActorUserId'')), i.UpdatedBy),
+                            N''Comment fields changed.'',
+                            SYSUTCDATETIME(),
                             x.FieldName,
                             x.OldValue,
-                            x.NewValue
+                            x.NewValue,
+                            TRY_CONVERT(UNIQUEIDENTIFIER, SESSION_CONTEXT(N''CorrelationId'')),
+                            TRY_CONVERT(NVARCHAR(64), SESSION_CONTEXT(N''IpAddress'')),
+                            TRY_CONVERT(NVARCHAR(256), SESSION_CONTEXT(N''UserAgent''))
                         FROM inserted i
                         INNER JOIN deleted d ON d.Id = i.Id
                         INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType = N''Update''
@@ -1604,7 +1839,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         const string userSql = """
             INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc)
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), SYSUTCDATETIME());
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), NULL);
             """;
 
         foreach (var user in users)
@@ -1617,7 +1852,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             await command.ExecuteNonQueryAsync();
         }
 
-        const string selfAuditUsers = "UPDATE u SET u.CreatedBy = u.Id, u.UpdatedBy = u.Id FROM Users u WHERE u.Email LIKE N'%@seed.local';";
+        const string selfAuditUsers = "UPDATE u SET u.CreatedBy = u.Id FROM Users u WHERE u.Email LIKE N'%@seed.local' AND u.CreatedBy IS NULL;";
         await using (var selfCmd = new SqlCommand(selfAuditUsers, connection))
         {
             await selfCmd.ExecuteNonQueryAsync();
@@ -1629,13 +1864,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
               ('PLAT', 'Platform Reliability', 'Shared services, API infrastructure, and release readiness for the platform team.',
                 (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
                 (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-                SYSUTCDATETIME(), SYSUTCDATETIME()),
+                NULL,
+                SYSUTCDATETIME(), NULL),
               ('GROW', 'Growth Campaign Engine', 'Experiment delivery, onboarding funnel optimization, and campaign tooling for acquisition squads.',
                 (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
                 (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
-                (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
-                SYSUTCDATETIME(), SYSUTCDATETIME());
+                NULL,
+                SYSUTCDATETIME(), NULL);
 
             INSERT INTO Issues (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, Status, AssigneeUserId, ReporterUserId, StoryPoints, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
             VALUES
@@ -1643,36 +1878,36 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                'Investigate failing deployment jobs, add retry logic, and improve rollback visibility for release managers.',
                'Bug', 'High', 'InProgress',
                (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 8, SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 8, SYSUTCDATETIME(), NULL,
                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local')),
+               NULL),
               (1, 'PLAT-2', 'Create production incident drill checklist', 'Team needs a reusable runbook for on-call drills.',
                'Draft a checklist covering alert triage, escalation handoff, and postmortem capture for practice incidents.',
                'Task', 'Medium', 'Backlog',
                (SELECT TOP 1 Id FROM Users WHERE Email = 'liam.scott@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 3, SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 3, SYSUTCDATETIME(), NULL,
                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local')),
+               NULL),
               (2, 'GROW-1', 'Design experiment brief for onboarding flow', 'Define the success metrics and rollout sequence.',
                'Capture hypothesis, segments, KPI targets, and owner responsibilities before implementation begins.',
                'Epic', 'Low', 'Done',
                (SELECT TOP 1 Id FROM Users WHERE Email = 'emma.reed@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'), 2, SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'), 2, SYSUTCDATETIME(), NULL,
                (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'));
+               NULL);
 
             INSERT INTO Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
             VALUES
               (1, (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
                'Release engineering confirmed the failure pattern appears only on parallel deploy steps.',
-               SYSUTCDATETIME(), SYSUTCDATETIME(),
+               SYSUTCDATETIME(), NULL,
                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local')),
+               NULL),
               (1, (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
                'Retry guardrails are in progress. I am validating the rollback path next.',
-               SYSUTCDATETIME(), SYSUTCDATETIME(),
+               SYSUTCDATETIME(), NULL,
                (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'));
+               NULL);
             """;
 
         await using var dataCommand = new SqlCommand(dataSql, connection);
@@ -1746,8 +1981,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         const string insertSql = """
             INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            OUTPUT INSERTED.Id
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), SYSUTCDATETIME(), @Actor, @Actor);
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), NULL, @Actor, NULL);
+            SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
         await using var insertCommand = tx is null ? new SqlCommand(insertSql, connection) : new SqlCommand(insertSql, connection, tx);
@@ -1758,7 +1993,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         insertCommand.Parameters.AddWithValue("@Actor", actor);
         var newId = Convert.ToInt32(await insertCommand.ExecuteScalarAsync());
 
-        const string selfSql = "UPDATE Users SET CreatedBy = Id, UpdatedBy = Id, UpdatedUtc = SYSUTCDATETIME() WHERE Id = @Id AND CreatedBy IS NULL;";
+        const string selfSql = "UPDATE Users SET CreatedBy = Id WHERE Id = @Id AND CreatedBy IS NULL;";
         await using var selfCmd = tx is null ? new SqlCommand(selfSql, connection) : new SqlCommand(selfSql, connection, tx);
         selfCmd.Parameters.AddWithValue("@Id", newId);
         await selfCmd.ExecuteNonQueryAsync();

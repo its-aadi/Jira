@@ -25,7 +25,7 @@ else
         <header class="board-header">
             <div>
                 <h1>@Model.Project.Name</h1>
-                <p class="page-muted">All work items in this project. Use filters to narrow the list. Lead: <strong>@Model.Project.Lead</strong></p>
+                <p class="page-muted">View all work items in this project. Use filters to narrow results. Lead: <strong>@Model.Project.Lead</strong></p>
             </div>
             <div class="board-header-actions d-flex gap-2 flex-wrap align-items-center">
                 <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Index">Back to projects</a>
@@ -80,7 +80,7 @@ else
 
         @if (Model.Issues.Count == 0)
         {
-            <p class="page-muted mt-3">No issues match the current filters.</p>
+            <p class="page-muted mt-3">No work items match the current filters.</p>
         }
         else
         {

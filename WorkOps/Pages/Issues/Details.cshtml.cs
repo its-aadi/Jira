@@ -43,7 +43,7 @@ public class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostCommentAsync(int id)
     {
-        RemovePrefixedModelState(nameof(Edit));
+        FilterModelStateForPrefix(nameof(Comment));
 
         var email = User.FindFirstValue(ClaimTypes.Email);
         if (string.IsNullOrEmpty(email))
@@ -61,19 +61,37 @@ public class DetailsModel : PageModel
         }
 
         Comment.Author = authorDisplay;
+        ModelState.Remove($"{nameof(Comment)}.{nameof(Comment.Author)}");
+        ModelState.ClearValidationState($"{nameof(Comment)}.{nameof(Comment.Author)}");
+        TryValidateModel(Comment, nameof(Comment));
 
         if (!ModelState.IsValid)
         {
             return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: false);
         }
 
-        await _repository.AddCommentAsync(id, Comment);
+        try
+        {
+            await _repository.AddCommentAsync(id, Comment);
+            TempData.SetSuccess("Comment added successfully.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            TempData.SetError(ex.Message);
+            return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: false);
+        }
+
         return RedirectToPage(new { id });
     }
 
     public async Task<IActionResult> OnPostEditAsync(int id)
     {
         RemovePrefixedModelState(nameof(Comment));
+        ModelState.Remove(nameof(Comment.Body));
+        ModelState.Remove(nameof(Comment.Author));
+        ModelState.ClearValidationState(nameof(Comment.Body));
+        ModelState.ClearValidationState(nameof(Comment.Author));
 
         var issueForReporter = await _repository.GetIssueAsync(id);
         if (issueForReporter is null)
@@ -82,6 +100,11 @@ public class DetailsModel : PageModel
         }
 
         Edit.Reporter = issueForReporter.Reporter;
+        // Reporter is read-only/server-assigned on edit; clear binder state for Reporter and re-validate Edit.
+        var reporterKey = $"{nameof(Edit)}.{nameof(Edit.Reporter)}";
+        ModelState.Remove(reporterKey);
+        ModelState.ClearValidationState(reporterKey);
+        TryValidateModel(Edit, nameof(Edit));
 
         if (!IssueTypeExtensions.AllTokens.Contains(Edit.IssueType, StringComparer.Ordinal))
         {
@@ -100,10 +123,32 @@ public class DetailsModel : PageModel
 
         if (!ModelState.IsValid)
         {
+            var validationDetails = ModelState
+                .Where(kvp => kvp.Value is { Errors.Count: > 0 })
+                .SelectMany(kvp => kvp.Value!.Errors.Select(err =>
+                    $"{kvp.Key}: {(string.IsNullOrWhiteSpace(err.ErrorMessage) ? "Invalid value" : err.ErrorMessage)}"))
+                .ToList();
+
+            if (validationDetails.Count > 0)
+            {
+                ModelState.AddModelError(string.Empty, "Validation debug: " + string.Join(" | ", validationDetails));
+            }
+
             return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: true);
         }
 
-        await _repository.UpdateIssueAsync(id, Edit);
+        try
+        {
+            await _repository.UpdateIssueAsync(id, Edit);
+            TempData.SetSuccess("Issue updated successfully.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            TempData.SetError(ex.Message);
+            return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: true);
+        }
+
         return RedirectToPage(new { id });
     }
 
@@ -160,6 +205,20 @@ public class DetailsModel : PageModel
         }
 
         ModelState.Remove(prefix);
+    }
+
+    private void FilterModelStateForPrefix(string prefix)
+    {
+        foreach (var key in ModelState.Keys.ToList())
+        {
+            if (string.Equals(key, prefix, StringComparison.Ordinal) ||
+                key.StartsWith(prefix + ".", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            ModelState.Remove(key);
+        }
     }
 
     private void SetBackNavigationTarget(int id)

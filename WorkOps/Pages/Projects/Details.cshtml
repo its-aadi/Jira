@@ -73,7 +73,7 @@ else
         <form method="get" class="filters-bar">
             <div class="search-box">
                 <span class="search-icon">⌕</span>
-                <input asp-for="Search" placeholder="Search issues" />
+                <input asp-for="Search" placeholder="Search by key, title, or assignee" />
             </div>
             <button type="submit" class="WorkOps-button WorkOps-button-secondary">Search</button>
 
@@ -128,7 +128,7 @@ else
                                 }
                                 @if (column.Issues.Count == 0)
                                 {
-                                    <div class="WorkOps-empty">No issues</div>
+                                    <div class="WorkOps-empty">No issues in this column</div>
                                 }
                             </div>
                         </section>

@@ -93,6 +93,7 @@ public class DetailsModel : PageModel
         if (!string.Equals(issue.Status, toStatus, StringComparison.Ordinal))
         {
             await _repository.UpdateIssueStatusAsync(issueId, toStatus);
+            TempData.SetSuccess("Issue status updated.");
         }
 
         return RedirectToPage(new { id, Search, Assignee });

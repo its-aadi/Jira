@@ -20,6 +20,9 @@ public class CreateModel : PageModel
     [BindProperty]
     public IssueCreateInput Input { get; set; } = new();
 
+    [BindProperty(SupportsGet = true)]
+    public string? ReturnUrl { get; set; }
+
     public List<SelectListItem> ProjectOptions { get; private set; } = [];
 
     /// <summary>Logged-in user display for Reporter (read-only on the form).</summary>
@@ -53,8 +56,10 @@ public class CreateModel : PageModel
         }
     }
 
-    public async Task OnGetAsync(int? projectid)
+    public async Task OnGetAsync(int? projectid, string? returnUrl)
     {
+        ReturnUrl = ResolveReturnUrl(returnUrl);
+
         await LoadProjectsAsync();
         if (projectid is > 0)
         {
@@ -98,6 +103,9 @@ public class CreateModel : PageModel
         else
         {
             Input.Reporter = reporter;
+            // Reporter is server-assigned; clear binder-generated required error and re-validate this field.
+            ModelState.Remove($"{nameof(Input)}.{nameof(Input.Reporter)}");
+            TryValidateModel(Input, nameof(Input));
         }
 
         await LoadParentLinkOptionsAsync();
@@ -108,7 +116,24 @@ public class CreateModel : PageModel
             return Page();
         }
 
-        var issueId = await _repository.CreateIssueAsync(Input);
+        int issueId;
+        try
+        {
+            issueId = await _repository.CreateIssueAsync(Input);
+            TempData.SetSuccess("Work item created successfully.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            TempData.SetError(ex.Message);
+            return Page();
+        }
+
+        if (!string.IsNullOrWhiteSpace(ReturnUrl) && Url.IsLocalUrl(ReturnUrl))
+        {
+            return LocalRedirect(ReturnUrl);
+        }
+
         return RedirectToPage("/Issues/Details", new { id = issueId });
     }
 
@@ -128,6 +153,27 @@ public class CreateModel : PageModel
         }
 
         return await _repository.GetUserDisplayNameByEmailAsync(email);
+    }
+
+    private string? ResolveReturnUrl(string? returnUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl))
+        {
+            return returnUrl;
+        }
+
+        var referer = Request.Headers.Referer.ToString();
+        if (Uri.TryCreate(referer, UriKind.Absolute, out var refererUri))
+        {
+            var candidate = refererUri.PathAndQuery;
+            if (Url.IsLocalUrl(candidate) &&
+                !string.Equals(refererUri.AbsolutePath, "/Issues/Create", StringComparison.OrdinalIgnoreCase))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     private async Task LoadProjectsAsync()

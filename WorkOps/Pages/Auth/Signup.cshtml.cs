@@ -44,9 +44,11 @@ public class SignupModel : PageModel
         catch (InvalidOperationException ex)
         {
             ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.Email)}", ex.Message);
+            TempData.SetError(ex.Message);
             return Page();
         }
 
+        TempData.SetSuccess("Account created successfully.");
         return RedirectToPage("/Auth/Login", new { registered = true });
     }
 

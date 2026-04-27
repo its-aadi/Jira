@@ -102,6 +102,7 @@ public class IndexModel : PageModel
         }
 
         await _repository.UpdateIssueStatusAsync(issueId, toStatus);
+        TempData.SetSuccess("Issue status updated.");
         return RedirectToPage(new { ProjectId, Search, Assignee, OnlyMyIssues, RecentOnly });
     }
 

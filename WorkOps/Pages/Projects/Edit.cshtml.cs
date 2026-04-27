@@ -54,9 +54,11 @@ public class EditModel : PageModel
         try
         {
             await _repository.UpdateProjectAsync(id, Input);
+            TempData.SetSuccess("Project updated successfully.");
         }
         catch (InvalidOperationException)
         {
+            TempData.SetError("Project was not found or could not be updated.");
             return NotFound();
         }
 

@@ -15,9 +15,10 @@
     <div class="create-layout">
         <div class="create-form-card">
             <h1>Create issue</h1>
-            <p class="page-muted">Add a work item with the same structure as the Vue version you pointed me to.</p>
+            <p class="page-muted">Create a work item with clear scope, owner, and priority.</p>
 
             <form method="post" class="mt-4">
+                <input type="hidden" asp-for="ReturnUrl" />
                 <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
 
                 <div class="field-grid">
@@ -41,7 +42,7 @@
                     <div class="form-field full @(Model.ShowParentLinkField ? "" : "d-none")" id="parent-link-field" data-api-root="@Url.Content("~/api/projects")">
                         <label for="Input_ParentIssueId" id="parent-link-label">@Model.ParentLinkFieldLabel</label>
                         <select asp-for="Input.ParentIssueId" asp-items="Model.ParentLinkOptions" id="Input_ParentIssueId"></select>
-                        <p class="page-muted small mb-0" id="parent-link-hint" hidden>Choose an item from the list after changing project or type. Epics are top-level and do not need a link.</p>
+                        <p class="page-muted small mb-0" id="parent-link-hint" hidden>Select a parent after changing the project or issue type. Epics are top-level and do not require a parent link.</p>
                         <span asp-validation-for="Input.ParentIssueId" class="text-danger d-block"></span>
                     </div>
 
