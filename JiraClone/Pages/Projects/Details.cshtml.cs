@@ -16,23 +16,69 @@ public class DetailsModel : PageModel
 
     public ProjectBoard? Project { get; private set; }
 
-    /// <summary>When set, the board only shows issues assigned to this user (query: ?assignee=userId).</summary>
     [BindProperty(SupportsGet = true)]
-    public int? Assignee { get; set; }
+    public string? Search { get; set; }
 
-    public string? AssigneeFilterLabel =>
-        Project is null || Assignee is null
-            ? null
-            : Project.Contributors.FirstOrDefault(c => c.UserId == Assignee.Value)?.DisplayName;
+    [BindProperty(SupportsGet = true)]
+    public string? Assignee { get; set; }
+
+    public IReadOnlyList<BoardColumn> FilteredColumns { get; private set; } = [];
+
+    public IReadOnlyList<string> Assignees { get; private set; } = [];
+
+    public bool HasActiveFilters =>
+        !string.IsNullOrWhiteSpace(Search) ||
+        !string.IsNullOrWhiteSpace(Assignee);
 
     public async Task<IActionResult> OnGetAsync(int id)
     {
-        Project = await _repository.GetProjectBoardAsync(id, Assignee);
-        return Project is null ? NotFound() : Page();
+        Project = await _repository.GetProjectBoardAsync(id);
+        if (Project is null)
+        {
+            return NotFound();
+        }
+
+        Assignees = Project.Columns
+            .SelectMany(column => column.Issues)
+            .Select(issue => issue.Assignee)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(name => name)
+            .ToList();
+
+        var filteredIssues = Project.Columns
+            .SelectMany(column => column.Issues)
+            .Where(issue =>
+                string.IsNullOrWhiteSpace(Search) ||
+                issue.Title.Contains(Search, StringComparison.OrdinalIgnoreCase) ||
+                issue.Summary.Contains(Search, StringComparison.OrdinalIgnoreCase) ||
+                issue.IssueKey.Contains(Search, StringComparison.OrdinalIgnoreCase))
+            .Where(issue =>
+                string.IsNullOrWhiteSpace(Assignee) ||
+                string.Equals(issue.Assignee, Assignee, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        FilteredColumns = IssueStatusExtensions.AllTokens
+            .Select(status => new BoardColumn
+            {
+                Status = status,
+                Issues = filteredIssues.Where(issue => issue.Status == status).ToList()
+            })
+            .ToList();
+
+        return Page();
     }
 
-    public async Task<IActionResult> OnPostMoveIssueAsync(int id, int issueId, string toStatus)
+    public async Task<IActionResult> OnPostMoveIssueAsync(
+        int id,
+        int issueId,
+        string toStatus,
+        string? search,
+        string? assignee)
     {
+        Search = search;
+        Assignee = assignee;
+
         if (!IssueStatusExtensions.AllTokens.Contains(toStatus, StringComparer.Ordinal))
         {
             return BadRequest();
@@ -44,17 +90,12 @@ public class DetailsModel : PageModel
             return NotFound();
         }
 
-        if (string.Equals(issue.Status, toStatus, StringComparison.Ordinal))
+        if (!string.Equals(issue.Status, toStatus, StringComparison.Ordinal))
         {
-            return Assignee is { } assignee
-                ? RedirectToPage(new { id, assignee })
-                : RedirectToPage(new { id });
+            await _repository.UpdateIssueStatusAsync(issueId, toStatus);
         }
 
-        await _repository.UpdateIssueStatusAsync(issueId, toStatus);
-        return Assignee is { } a
-            ? RedirectToPage(new { id, assignee = a })
-            : RedirectToPage(new { id });
+        return RedirectToPage(new { id, Search, Assignee });
     }
 
     public string FormatStatus(string status) => IssueStatusExtensions.ToLabel(status);

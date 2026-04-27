@@ -41,6 +41,7 @@ else
                 <span class="search-icon">⌕</span>
                 <input asp-for="Search" placeholder="Search issues" />
             </div>
+            <button type="submit" class="jira-button jira-button-secondary">Search</button>
 
             <div class="avatar-filter-group">
                 @foreach (var assignee in Model.Assignees)
