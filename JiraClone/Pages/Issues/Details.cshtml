@@ -1,0 +1,195 @@
+@page "{id:int}"
+@model JiraClone.Pages.Issues.DetailsModel
+@{
+    ViewData["Title"] = Model.Issue?.IssueKey ?? "Issue";
+}
+
+@if (Model.Issue is null)
+{
+    <section class="issue-page">
+        <h1>Issue not found</h1>
+    </section>
+}
+else
+{
+    <section class="issue-page">
+        <div class="issue-layout">
+            <div class="issue-main">
+                <div class="detail-toolbar">
+                    <span>◈</span>
+                    <span>@Model.Issue.IssueKey</span>
+                    <div class="flex-grow-1"></div>
+                    <a class="jira-button jira-button-empty" href="@Model.BackNavigationUrl">Back</a>
+                </div>
+
+                <h1>@Model.Issue.Title</h1>
+
+                <div class="issue-meta-line">
+                    <span>@Model.Issue.IssueType</span>
+                    <span class="issue-priority @Model.Issue.Priority.ToLowerInvariant()">@Model.Issue.Priority</span>
+                    <span>@Model.FormatStatus(Model.Issue.Status)</span>
+                </div>
+
+                <div class="issue-summary">@Model.Issue.Summary</div>
+                <div class="issue-description">@Model.Issue.Description</div>
+
+                <div class="create-form-card issue-edit-card">
+                    <h2 class="issue-form-title">Edit details</h2>
+                    <p class="page-muted">Update fields the same way as on the create issue screen. Reporter stays read only.</p>
+
+                    <form method="post" asp-page-handler="Edit" class="mt-4 issue-edit-form">
+                        <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+                        <div class="field-grid">
+                            <div class="form-field">
+                                <label>Project</label>
+                                <div class="form-readonly-value">@Model.Issue.ProjectName <span class="jira-mono">(@Model.Issue.ProjectKey)</span></div>
+                            </div>
+                            <div class="form-field">
+                                <label asp-for="Edit.IssueType"></label>
+                                <select asp-for="Edit.IssueType" id="Edit_IssueType">
+                                    @foreach (var option in Model.IssueTypes)
+                                    {
+                                        <option value="@option">@option</option>
+                                    }
+                                </select>
+                                <span asp-validation-for="Edit.IssueType" class="text-danger"></span>
+                            </div>
+                            <div class="form-field full">
+                                <label asp-for="Edit.Title"></label>
+                                <input asp-for="Edit.Title" />
+                                <span asp-validation-for="Edit.Title" class="text-danger"></span>
+                            </div>
+                            <div class="form-field full">
+                                <label asp-for="Edit.Summary"></label>
+                                <input asp-for="Edit.Summary" />
+                                <span asp-validation-for="Edit.Summary" class="text-danger"></span>
+                            </div>
+                            <div class="form-field full">
+                                <label asp-for="Edit.Description"></label>
+                                <textarea asp-for="Edit.Description"></textarea>
+                                <span asp-validation-for="Edit.Description" class="text-danger"></span>
+                            </div>
+                            <div class="form-field">
+                                <label asp-for="Edit.Priority"></label>
+                                <select asp-for="Edit.Priority">
+                                    @foreach (var option in Model.Priorities)
+                                    {
+                                        <option value="@option">@option</option>
+                                    }
+                                </select>
+                                <span asp-validation-for="Edit.Priority" class="text-danger"></span>
+                            </div>
+                            <div class="form-field">
+                                <label asp-for="Edit.Status"></label>
+                                <select asp-for="Edit.Status">
+                                    @foreach (var option in Model.Statuses)
+                                    {
+                                        <option value="@option">@Model.FormatStatus(option)</option>
+                                    }
+                                </select>
+                                <span asp-validation-for="Edit.Status" class="text-danger"></span>
+                            </div>
+                            <div class="form-field jira-user-autocomplete-wrap">
+                                <label asp-for="Edit.Assignee"></label>
+                                <input asp-for="Edit.Assignee" class="jira-user-autocomplete" autocomplete="off" data-user-search-endpoint="/api/users/search" />
+                                <span asp-validation-for="Edit.Assignee" class="text-danger"></span>
+                            </div>
+                            <div class="form-field">
+                                <label>Reporter</label>
+                                <div class="form-readonly-value">@Model.Issue.Reporter</div>
+                            </div>
+                            <div class="form-field">
+                                <label asp-for="Edit.StoryPoints"></label>
+                                <input asp-for="Edit.StoryPoints" />
+                                <span asp-validation-for="Edit.StoryPoints" class="text-danger"></span>
+                            </div>
+                        </div>
+                        <div class="mt-4">
+                            <button type="submit" class="jira-button jira-button-primary">Save changes</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="section-title">Comments</div>
+
+                <form method="post" asp-page-handler="Comment" class="comment-box">
+                    <div class="form-field">
+                        <label>Author</label>
+                        <div class="form-readonly-value">@(Model.CommentAuthorDisplay ?? "—")</div>
+                    </div>
+                    <div class="form-field mt-3">
+                        <label asp-for="Comment.Body"></label>
+                        <textarea asp-for="Comment.Body"></textarea>
+                        <span asp-validation-for="Comment.Body" class="text-danger"></span>
+                    </div>
+                    <button type="submit" class="jira-button jira-button-primary mt-3">Add comment</button>
+                </form>
+
+                @foreach (var comment in Model.Issue.Comments)
+                {
+                    <article class="comment-item">
+                        <div class="comment-meta">
+                            <strong>@comment.Author</strong>
+                            <span>@comment.CreatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</span>
+                        </div>
+                        <p class="mt-2 mb-0">@comment.Body</p>
+                    </article>
+                }
+            </div>
+
+            <aside class="issue-side">
+                @if (Model.Issue.ParentIssueId.HasValue)
+                {
+                    <div class="side-section">
+                        <label class="side-label">Part of</label>
+                        <div class="side-value">
+                            <a asp-page="/Issues/Details" asp-route-id="@Model.Issue.ParentIssueId">@Model.Issue.ParentIssueKey</a>
+                            <div class="page-muted small">@Model.Issue.ParentIssueType · @Model.Issue.ParentTitle</div>
+                        </div>
+                    </div>
+                }
+
+                @if (Model.Issue.ChildIssues.Count > 0)
+                {
+                    <div class="side-section">
+                        <label class="side-label">Child work</label>
+                        <ul class="link-child-list list-unstyled mb-0 small">
+                            @foreach (var c in Model.Issue.ChildIssues)
+                            {
+                                <li>
+                                    <a asp-page="/Issues/Details" asp-route-id="@c.Id">@c.IssueKey</a>
+                                    <span class="text-muted">@c.IssueType</span> — @c.Title
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                }
+
+                <div class="side-section">
+                    <label class="side-label">Assignee</label>
+                    <div class="side-value">@Model.Issue.Assignee</div>
+                </div>
+
+                <div class="side-section">
+                    <label class="side-label">Reporter</label>
+                    <div class="side-value">@Model.Issue.Reporter</div>
+                </div>
+
+                <div class="side-section">
+                    <label class="side-label">Story points</label>
+                    <div class="side-value">@(Model.Issue.StoryPoints?.ToString() ?? "Not set")</div>
+                </div>
+
+                <div class="side-dates">
+                    <div>Created - @Model.Issue.CreatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</div>
+                    <div>Updated - @Model.Issue.UpdatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</div>
+                </div>
+            </aside>
+        </div>
+    </section>
+}
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
+}

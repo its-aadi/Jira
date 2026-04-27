@@ -1,0 +1,74 @@
+# Visual Studio / VS Code / Rider
+.vs/
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.rsuser
+*_i.c
+*_p.c
+*.VC.db
+*.VC.VC.opendb
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# .NET: packages, SDK home, telemetry (project-local)
+.dotnet-home/
+.nuget/
+.appdata/
+**/[Bb]in/
+**/[Oo]bj/
+.artifacts/
+publish/
+out/
+
+# Test & coverage
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+TestResults/
+BenchmarkDotNet.Artifacts/
+
+# User secrets and local app settings (do not commit)
+**/appsettings.*.local.json
+**/appsettings.Local.json
+secrets.json
+
+# NuGet
+*.nupkg
+**/[Pp]ackages/*/
+!**/[Pp]ackages/build/
+
+# ReSharper / Rider
+_ReSharper*/
+*.[Rr]e[Ss]harper
+*.DotSettings.user
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.stackdump
+
+# Misc
+*.log
+*.tlog
+.env
+.env.*
+!.env.example

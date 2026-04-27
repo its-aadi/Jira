@@ -1,0 +1,21 @@
+@page
+@model JiraClone.Pages.Account.ProfileModel
+@{
+    ViewData["Title"] = "Your profile";
+}
+
+<div class="profile-page p-3 p-md-4" style="max-width: 720px;">
+    <h1 class="h4 mb-1">Your profile</h1>
+    <p class="text-body-secondary small mb-4">Account details from your sign-in session.</p>
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-body">
+            <dl class="row mb-0 small">
+                <dt class="col-sm-3 text-body-secondary">Email</dt>
+                <dd class="col-sm-9">@Model.Email</dd>
+                <dt class="col-sm-3 text-body-secondary">User id</dt>
+                <dd class="col-sm-9 font-monospace">@Model.UserId</dd>
+            </dl>
+        </div>
+    </div>
+</div>

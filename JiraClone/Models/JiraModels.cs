@@ -1,0 +1,311 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace JiraClone.Models;
+
+public sealed class WorkspaceDashboard
+{
+    public int TotalIssues { get; init; }
+    public List<ProjectSummary> Projects { get; init; } = [];
+    public List<BoardColumn> Columns { get; init; } = [];
+}
+
+public sealed class ProjectSummary
+{
+    public int Id { get; set; }
+    public string Key { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Lead { get; set; } = string.Empty;
+    public int OpenIssueCount { get; set; }
+    public int DoneIssueCount { get; set; }
+}
+
+public sealed class ProjectBoard
+{
+    public int Id { get; init; }
+    public string Key { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public string Lead { get; init; } = string.Empty;
+    public List<ProjectContributor> Contributors { get; init; } = [];
+    public List<BoardColumn> Columns { get; init; } = [];
+    public List<IssueSummary> Backlog { get; init; } = [];
+}
+
+/// <summary>Users linked to a project: lead, assignees, reporters, and comment authors (distinct).</summary>
+public sealed class ProjectContributor
+{
+    public int UserId { get; init; }
+    public string DisplayName { get; init; } = string.Empty;
+}
+
+public sealed class BoardColumn
+{
+    public string Status { get; init; } = string.Empty;
+    public List<IssueSummary> Issues { get; init; } = [];
+}
+
+public sealed class IssueSummary
+{
+    public int Id { get; init; }
+    public string IssueKey { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string Summary { get; init; } = string.Empty;
+    public string ProjectKey { get; init; } = string.Empty;
+    public string Priority { get; init; } = string.Empty;
+    public string Status { get; init; } = string.Empty;
+    public string IssueType { get; init; } = string.Empty;
+    public string Assignee { get; init; } = string.Empty;
+    public int AssigneeUserId { get; init; }
+    public DateTime UpdatedUtc { get; init; }
+    public string PriorityLabel => IssuePriorityExtensions.ToLabel(Priority);
+    public string PriorityCssClass => IssuePriorityExtensions.ToCssToken(Priority);
+}
+
+public sealed class IssueDetails
+{
+    public int Id { get; init; }
+    public string IssueKey { get; init; } = string.Empty;
+    public int ProjectId { get; init; }
+    public string ProjectKey { get; init; } = string.Empty;
+    public string ProjectName { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string Summary { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public string IssueType { get; init; } = string.Empty;
+    public string Priority { get; init; } = string.Empty;
+    public string Status { get; init; } = string.Empty;
+    public string Assignee { get; init; } = string.Empty;
+    public string Reporter { get; init; } = string.Empty;
+    public int? StoryPoints { get; init; }
+    public DateTime CreatedUtc { get; init; }
+    public DateTime UpdatedUtc { get; init; }
+    public List<IssueComment> Comments { get; init; } = [];
+
+    /// <summary>Parent issue (epic for a story, or user story for task/bug), if linked.</summary>
+    public int? ParentIssueId { get; init; }
+    public string? ParentIssueKey { get; init; }
+    public string? ParentTitle { get; init; }
+    public string? ParentIssueType { get; init; }
+
+    public List<LinkedIssueRef> ChildIssues { get; init; } = [];
+}
+
+public sealed class LinkedIssueRef
+{
+    public int Id { get; init; }
+    public string IssueKey { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string IssueType { get; init; } = string.Empty;
+}
+
+public sealed class IssueComment
+{
+    public int Id { get; init; }
+    public string Author { get; init; } = string.Empty;
+    public string Body { get; init; } = string.Empty;
+    public DateTime CreatedUtc { get; init; }
+}
+
+public sealed class IssueCreateInput
+{
+    [Required]
+    [Display(Name = "Project")]
+    public int ProjectId { get; set; }
+
+    [Required, StringLength(140)]
+    public string Title { get; set; } = string.Empty;
+
+    [Required, StringLength(240)]
+    public string Summary { get; set; } = string.Empty;
+
+    [Required]
+    public string Description { get; set; } = string.Empty;
+
+    [Required]
+    [Display(Name = "Issue type")]
+    public string IssueType { get; set; } = IssueTypeExtensions.Bug;
+
+    [Required]
+    public string Priority { get; set; } = IssuePriorityExtensions.Medium;
+
+    [Required]
+    public string Status { get; set; } = IssueStatusExtensions.Backlog;
+
+    [Required, StringLength(80)]
+    public string Assignee { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
+    public string Reporter { get; set; } = string.Empty;
+
+    [Display(Name = "Story points")]
+    [Range(0, 50)]
+    public int? StoryPoints { get; set; }
+
+    /// <summary>Epic id when <see cref="IssueType"/> is Story; user story id when type is Task or Bug.</summary>
+    [Display(Name = "Link to parent")]
+    public int? ParentIssueId { get; set; }
+}
+
+public sealed class ProjectCreateInput
+{
+    [Required, StringLength(16, MinimumLength = 2)]
+    public string Key { get; set; } = string.Empty;
+
+    [Required, StringLength(120)]
+    public string Name { get; set; } = string.Empty;
+
+    [Required, StringLength(400)]
+    public string Description { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
+    public string Lead { get; set; } = string.Empty;
+}
+
+/// <summary>Project metadata for the edit form (key is read-only in the UI).</summary>
+public sealed class ProjectForEdit
+{
+    public int Id { get; init; }
+    public string Key { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public string Lead { get; init; } = string.Empty;
+}
+
+/// <summary>Update payload for an existing project (key cannot be changed).</summary>
+public sealed class ProjectUpdateInput
+{
+    [Required, StringLength(120)]
+    public string Name { get; set; } = string.Empty;
+
+    [Required, StringLength(400)]
+    public string Description { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
+    [Display(Name = "Lead")]
+    public string Lead { get; set; } = string.Empty;
+}
+
+public sealed class ProjectWorkItemFilter
+{
+    [StringLength(140)]
+    public string? Search { get; set; }
+
+    [StringLength(32)]
+    public string? Status { get; set; }
+
+    [StringLength(32)]
+    public string? IssueType { get; set; }
+
+    [StringLength(32)]
+    public string? Priority { get; set; }
+
+    [StringLength(80)]
+    public string? Assignee { get; set; }
+}
+
+public sealed class UserCreateInput
+{
+    [Required]
+    public string FirstName { get; set; } = string.Empty;
+
+    [Required]
+    public string LastName { get; set; } = string.Empty;
+
+    [Required]
+    [EmailAddress]
+    public string Email { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(100, MinimumLength = 8)]
+    public string Password { get; set; } = string.Empty;
+}
+
+public sealed class IssueEditInput
+{
+    [Required, StringLength(140)]
+    public string Title { get; set; } = string.Empty;
+
+    [Required, StringLength(240)]
+    public string Summary { get; set; } = string.Empty;
+
+    [Required]
+    public string Description { get; set; } = string.Empty;
+
+    [Required]
+    [Display(Name = "Issue type")]
+    public string IssueType { get; set; } = IssueTypeExtensions.Bug;
+
+    [Required]
+    public string Priority { get; set; } = IssuePriorityExtensions.Medium;
+
+    [Required]
+    public string Status { get; set; } = IssueStatusExtensions.Backlog;
+
+    [Required, StringLength(80)]
+    public string Assignee { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
+    public string Reporter { get; set; } = string.Empty;
+
+    [Display(Name = "Story points")]
+    [Range(0, 50)]
+    public int? StoryPoints { get; set; }
+}
+
+public sealed class CommentInput
+{
+    /// <summary>Set server-side from the signed-in user when posting; not bound from the form.</summary>
+    [StringLength(80)]
+    public string Author { get; set; } = string.Empty;
+
+    [Required]
+    public string Body { get; set; } = string.Empty;
+}
+
+public sealed class LookupItem
+{
+    public int Id { get; init; }
+    public string Label { get; init; } = string.Empty;
+}
+
+public static class IssueStatusExtensions
+{
+    public const string Backlog = "Backlog";
+    public const string InProgress = "InProgress";
+    public const string InReview = "InReview";
+    public const string Done = "Done";
+
+    public static readonly IReadOnlyList<string> AllTokens = [Backlog, InProgress, InReview, Done];
+
+    public static string ToLabel(string token) => token switch
+    {
+        InProgress => "In progress",
+        InReview => "In review",
+        _ => token
+    };
+}
+
+public static class IssuePriorityExtensions
+{
+    public const string Low = "Low";
+    public const string Medium = "Medium";
+    public const string High = "High";
+
+    public static readonly IReadOnlyList<string> AllTokens = [Low, Medium, High];
+
+    public static string ToLabel(string token) => token;
+
+    public static string ToCssToken(string token) => token.ToLowerInvariant();
+}
+
+public static class IssueTypeExtensions
+{
+    public const string Story = "Story";
+    public const string Task = "Task";
+    public const string Bug = "Bug";
+    public const string Epic = "Epic";
+
+    /// <summary>Epics first, then work that typically rolls up to them.</summary>
+    public static readonly IReadOnlyList<string> AllTokens = [Epic, Story, Task, Bug];
+}

@@ -1,0 +1,147 @@
+@page "{id:int}"
+@model JiraClone.Pages.Projects.DetailsModel
+@{
+    ViewData["Title"] = Model.Project?.Name ?? "Project";
+}
+
+@if (Model.Project is null)
+{
+    <section class="project-page">
+        <h1>Project not found</h1>
+    </section>
+}
+else
+{
+    <section class="project-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Projects/Index">Projects</a>
+            <span>/</span>
+            <span>@Model.Project.Name</span>
+            <span>/</span>
+            <span>Overview</span>
+        </div>
+
+        <header class="page-title-row project-overview-title">
+            <div>
+                <h1>@Model.Project.Name</h1>
+                <p class="page-muted">@Model.Project.Description</p>
+            </div>
+            <div class="page-actions">
+                <a class="jira-button jira-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>
+                <a class="jira-button jira-button-secondary" asp-page="/Index" asp-route-projectid="@Model.Project.Id">Open board</a>
+            </div>
+        </header>
+        <div class="project-overview-details" role="list">
+            <div class="project-overview-detail" role="listitem">
+                <span class="side-label">Project lead</span>
+                <div class="side-value">@Model.Project.Lead</div>
+            </div>
+            <div class="project-overview-detail" role="listitem">
+                <span class="side-label">Project key</span>
+                <div class="side-value jira-mono">@Model.Project.Key</div>
+            </div>
+            <div class="project-overview-detail" role="listitem">
+                <span class="side-label">Backlog issues</span>
+                <div class="side-value">@Model.Project.Backlog.Count</div>
+            </div>
+            <div class="project-overview-detail project-overview-detail--contributors" role="listitem" aria-label="Project contributors">
+                <span class="side-label">Contributors</span>
+                <div class="side-value project-overview-contributors-value">
+                    @if (Model.Project.Contributors.Count == 0)
+                    {
+                        <p class="page-muted project-contributors-empty mb-0">No one is listed on this project yet.</p>
+                    }
+                    else
+                    {
+                        <div class="project-contributor-scroll">
+                            <ul class="project-contributor-stack list-unstyled mb-0" role="list">
+                                @foreach (var c in Model.Project.Contributors)
+                                {
+                                    var isSelected = Model.Assignee == c.UserId;
+                                    var filterHref = isSelected
+                                        ? Url.Page("/Projects/Details", new { id = Model.Project.Id })
+                                        : Url.Page("/Projects/Details", new { id = Model.Project.Id, assignee = c.UserId });
+                                    <li class="project-contributor-face @(isSelected ? "project-contributor-face--active" : null)" role="listitem">
+                                        <a class="mini-avatar project-contributor-initial @(isSelected ? "is-active" : null)"
+                                           href="@filterHref"
+                                           title="@(isSelected ? "Show all issues" : "Show issues for " + c.DisplayName)"
+                                           aria-label="@(isSelected ? "Clear filter, show all issues" : "Filter board to issues assigned to " + c.DisplayName)">@Model.GetInitials(c.DisplayName)</a>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        @if (Model.Assignee.HasValue)
+        {
+            <p class="board-filter-banner" role="status">
+                @if (!string.IsNullOrEmpty(Model.AssigneeFilterLabel))
+                {
+                    <text>Board filtered by <strong class="jira-mono">@Model.AssigneeFilterLabel</strong> (issues assigned to this person). </text>
+                }
+                else
+                {
+                    <text>Board filtered by assignee. </text>
+                }
+                <a class="jira-link-strong" href="@Url.Page("/Projects/Details", new { id = Model.Project.Id })">Show all issues</a>
+            </p>
+        }
+
+        <div class="project-board-grid project-board-wide">
+            <div>
+                <div class="board-columns project-overview-board">
+                    @foreach (var column in Model.Project.Columns)
+                    {
+                        <section class="jira-list">
+                            <header class="jira-list-header">
+                                <span>@Model.FormatStatus(column.Status)</span>
+                                <span>@column.Issues.Count</span>
+                            </header>
+
+                            <div class="jira-list-body" data-drop-status="@column.Status">
+                                @foreach (var issue in column.Issues)
+                                {
+                                    <a class="jira-issue-card jira-issue-card-draggable"
+                                       draggable="true"
+                                       asp-page="/Issues/Details"
+                                       asp-route-id="@issue.Id"
+                                       data-issue-id="@issue.Id">
+                                        <p class="jira-issue-title">@issue.Title</p>
+                                        <div class="jira-issue-footer">
+                                            <div class="jira-issue-icons">
+                                                <span>◈</span>
+                                                <span class="issue-priority @issue.PriorityCssClass">@Model.GetPriorityGlyph(issue)</span>
+                                            </div>
+                                            <span class="mini-avatar">@Model.GetInitials(issue.Assignee)</span>
+                                        </div>
+                                    </a>
+                                }
+                                @if (column.Issues.Count == 0)
+                                {
+                                    <div class="jira-empty">No issues</div>
+                                }
+                            </div>
+                        </section>
+                    }
+                </div>
+
+                <form method="post" asp-page="/Projects/Details" asp-route-id="@Model.Project.Id" asp-page-handler="MoveIssue" id="board-move-form" class="board-move-form">
+                    <input type="hidden" name="issueId" id="board-move-issue-id" />
+                    <input type="hidden" name="toStatus" id="board-move-to-status" />
+                    @if (Model.Assignee.HasValue)
+                    {
+                        <input type="hidden" name="assignee" value="@Model.Assignee.Value" />
+                    }
+                </form>
+            </div>
+        </div>
+    </section>
+}
+
+@section Scripts
+{
+    <script src="~/js/board.js" asp-append-version="true"></script>
+}
