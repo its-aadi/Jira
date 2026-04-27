@@ -1,6 +1,6 @@
-# JiraClone
+# WorkOps
 
-A self-hosted, Jira-style work tracking app: projects, issues (with hierarchy and board-style status columns), comments, and user accounts. Built as an ASP.NET Core **Razor Pages** app with **SQL Server** for storage and **JWT** tokens delivered via **HTTP-only cookies** (with a sliding session).
+A self-hosted, WorkOps-style work tracking app: projects, issues (with hierarchy and board-style status columns), comments, and user accounts. Built as an ASP.NET Core **Razor Pages** app with **SQL Server** for storage and **JWT** tokens delivered via **HTTP-only cookies** (with a sliding session).
 
 ## Stack
 
@@ -22,13 +22,13 @@ A self-hosted, Jira-style work tracking app: projects, issues (with hierarchy an
 
 ### Connection string
 
-Set `ConnectionStrings:DefaultConnection` in `JiraClone/appsettings.json` (or override with environment variables / user secrets). The app must be able to create the database if it does not exist and then apply schema and seed data on startup (see [Database](#database)).
+Set `ConnectionStrings:DefaultConnection` in `WorkOps/appsettings.json` (or override with environment variables / user secrets). The app must be able to create the database if it does not exist and then apply schema and seed data on startup (see [Database](#database)).
 
 Example shape (adjust server name and auth mode):
 
 ```json
 "ConnectionStrings": {
-  "DefaultConnection": "Data Source=YOUR_SERVER;Initial Catalog=JiraCloneDb;Integrated Security=True;Encrypt=True;TrustServerCertificate=True"
+  "DefaultConnection": "Data Source=YOUR_SERVER;Initial Catalog=WorkOpsDb;Integrated Security=True;Encrypt=True;TrustServerCertificate=True"
 }
 ```
 
@@ -47,13 +47,13 @@ Other JWT options (`Issuer`, `Audience`, token lifetimes) live under the `Jwt` s
 From the repository root:
 
 ```bash
-cd JiraClone
+cd WorkOps
 dotnet run
 ```
 
-Or open `JiraClone.slnx` in Visual Studio / Rider and start the **http** or **https** profile.
+Or open `WorkOps.slnx` in Visual Studio / Rider and start the **http** or **https** profile.
 
-Default dev URLs (see `JiraClone/Properties/launchSettings.json`):
+Default dev URLs (see `WorkOps/Properties/launchSettings.json`):
 
 - HTTP: [http://localhost:5231](http://localhost:5231)
 - HTTPS: [https://localhost:7066](https://localhost:7066)
@@ -62,13 +62,13 @@ Unauthenticated users are sent to `/login`. After sign-in, the home route redire
 
 ## Database
 
-On startup, `SqlJiraRepository.InitializeAsync()`:
+On startup, `SqlWorkOpsRepository.InitializeAsync()`:
 
 1. Creates the database if it is missing
 2. Ensures the schema
 3. Runs seed data
 
-You can also apply or inspect the full script manually: `JiraClone/Database/fresh-db.sql` (e.g. in SQL Server Management Studio). Keep the catalog name in sync with your connection string’s `Initial Catalog` if you use a different database name.
+You can also apply or inspect the full script manually: `WorkOps/Database/fresh-db.sql` (e.g. in SQL Server Management Studio). Keep the catalog name in sync with your connection string’s `Initial Catalog` if you use a different database name.
 
 ## Features (high level)
 
@@ -83,11 +83,11 @@ You can also apply or inspect the full script manually: `JiraClone/Database/fres
 
 | Path | Purpose |
 |------|---------|
-| `JiraClone/` | Web application |
-| `JiraClone/Pages/` | Razor Pages UI |
-| `JiraClone/Services/` | Data access and JWT |
-| `JiraClone/Database/fresh-db.sql` | Optional full database script |
-| `JiraClone.slnx` | Solution |
+| `WorkOps/` | Web application |
+| `WorkOps/Pages/` | Razor Pages UI |
+| `WorkOps/Services/` | Data access and JWT |
+| `WorkOps/Database/fresh-db.sql` | Optional full database script |
+| `WorkOps.slnx` | Solution |
 
 ## License
 

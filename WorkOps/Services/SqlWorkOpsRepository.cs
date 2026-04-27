@@ -1,0 +1,1775 @@
+using System.Data;
+using System.Security.Claims;
+using WorkOps.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.SqlClient;
+
+namespace WorkOps.Services;
+
+public sealed class SqlWorkOpsRepository : IWorkOpsRepository
+{
+    private readonly string _connectionString;
+    private readonly ILogger<SqlWorkOpsRepository> _logger;
+    private readonly IHttpContextAccessor _httpContextAccessor;
+
+    public SqlWorkOpsRepository(
+        IConfiguration configuration,
+        ILogger<SqlWorkOpsRepository> logger,
+        IHttpContextAccessor httpContextAccessor)
+    {
+        _connectionString = configuration.GetConnectionString("DefaultConnection")
+            ?? throw new InvalidOperationException("DefaultConnection is missing.");
+        _logger = logger;
+        _httpContextAccessor = httpContextAccessor;
+    }
+
+    private int? GetActorUserId()
+    {
+        var user = _httpContextAccessor.HttpContext?.User;
+        if (user is null || user.Identity?.IsAuthenticated != true)
+        {
+            return null;
+        }
+
+        var s = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        return int.TryParse(s, out var id) && id > 0 ? id : null;
+    }
+
+    public async Task InitializeAsync()
+    {
+        await CreateDatabaseIfNeededAsync();
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await EnsureSchemaAsync(connection);
+        await SeedAsync(connection);
+    }
+
+    public async Task<WorkspaceDashboard> GetWorkspaceDashboardAsync(string? search, string? status)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var projects = await GetProjectSummariesAsync(connection);
+        var issues = await GetIssueSummariesAsync(connection, search, status, null);
+
+        foreach (var issue in issues)
+        {
+            if (!projects.TryGetValue(issue.ProjectKey, out var project))
+            {
+                continue;
+            }
+
+            if (issue.Status == IssueStatusExtensions.Done)
+            {
+                project.DoneIssueCount++;
+            }
+            else
+            {
+                project.OpenIssueCount++;
+            }
+        }
+
+        return new WorkspaceDashboard
+        {
+            TotalIssues = issues.Count,
+            Projects = projects.Values.OrderBy(x => x.Name).ToList(),
+            Columns = IssueStatusExtensions.AllTokens
+                .Select(token => new BoardColumn
+                {
+                    Status = token,
+                    Issues = issues.Where(x => x.Status == token).ToList()
+                })
+                .ToList()
+        };
+    }
+
+    public async Task<IReadOnlyList<ProjectSummary>> GetProjectsListAsync()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        var projects = await GetProjectSummariesAsync(connection);
+        if (projects.Count == 0)
+        {
+            return Array.Empty<ProjectSummary>();
+        }
+
+        var issues = await GetIssueSummariesAsync(connection, null, null, null);
+        foreach (var issue in issues)
+        {
+            if (!projects.TryGetValue(issue.ProjectKey, out var project))
+            {
+                continue;
+            }
+
+            if (issue.Status == IssueStatusExtensions.Done)
+            {
+                project.DoneIssueCount++;
+            }
+            else
+            {
+                project.OpenIssueCount++;
+            }
+        }
+
+        return projects.Values.OrderBy(x => x.Name).ToList();
+    }
+
+    public async Task<ProjectBoard?> GetProjectBoardAsync(int projectId, int? filterAssigneeUserId = null)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT p.Id, p.[Key], p.[Name], p.[Description],
+                   CONCAT(u.FirstName, ' ', u.LastName) AS LeadName
+            FROM Projects p
+            INNER JOIN Users u ON u.Id = p.LeadUserId
+            WHERE p.Id = @Id;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", projectId);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return null;
+        }
+
+        var project = new ProjectBoard
+        {
+            Id = reader.GetInt32(0),
+            Key = reader.GetString(1),
+            Name = reader.GetString(2),
+            Description = reader.GetString(3),
+            Lead = reader.GetString(4)
+        };
+
+        await reader.CloseAsync();
+
+        project.Contributors.AddRange(await GetProjectContributorsAsync(connection, projectId));
+
+        var issues = await GetIssueSummariesAsync(connection, null, null, projectId);
+        if (filterAssigneeUserId is int onlyAssignee && onlyAssignee > 0)
+        {
+            issues = issues.Where(x => x.AssigneeUserId == onlyAssignee).ToList();
+        }
+
+        project.Columns.AddRange(IssueStatusExtensions.AllTokens.Select(token => new BoardColumn
+        {
+            Status = token,
+            Issues = issues.Where(x => x.Status == token).ToList()
+        }));
+        project.Backlog.AddRange(issues.Where(x => x.Status == IssueStatusExtensions.Backlog));
+        return project;
+    }
+
+    public async Task<int> CreateProjectAsync(ProjectCreateInput input)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var key = input.Key.Trim().ToUpperInvariant();
+
+        const string existsSql = "SELECT COUNT(*) FROM Projects WHERE [Key] = @Key;";
+        await using var existsCommand = new SqlCommand(existsSql, connection);
+        existsCommand.Parameters.AddWithValue("@Key", key);
+        if (Convert.ToInt32(await existsCommand.ExecuteScalarAsync()) > 0)
+        {
+            throw new InvalidOperationException("Project key already exists.");
+        }
+
+        var leadUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Lead.Trim());
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string insertSql = """
+            INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
+            OUTPUT INSERTED.Id
+            VALUES (@Key, @Name, @Description, @LeadUserId, @CreatedBy, @UpdatedBy, SYSUTCDATETIME(), SYSUTCDATETIME());
+            """;
+
+        await using var command = new SqlCommand(insertSql, connection);
+        command.Parameters.AddWithValue("@Key", key);
+        command.Parameters.AddWithValue("@Name", input.Name.Trim());
+        command.Parameters.AddWithValue("@Description", input.Description.Trim());
+        command.Parameters.AddWithValue("@LeadUserId", leadUserId);
+        command.Parameters.AddWithValue("@CreatedBy", by);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    public async Task<ProjectForEdit?> GetProjectForEditAsync(int projectId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT p.Id, p.[Key], p.[Name], p.[Description], CONCAT(u.FirstName, N' ', u.LastName) AS LeadName
+            FROM Projects p
+            INNER JOIN Users u ON u.Id = p.LeadUserId
+            WHERE p.Id = @Id AND p.IsActive = 1;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", projectId);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return null;
+        }
+
+        return new ProjectForEdit
+        {
+            Id = reader.GetInt32(0),
+            Key = reader.GetString(1),
+            Name = reader.GetString(2),
+            Description = reader.GetString(3),
+            Lead = reader.GetString(4)
+        };
+    }
+
+    public async Task UpdateProjectAsync(int projectId, ProjectUpdateInput input)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var leadUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Lead.Trim());
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string sql = """
+            UPDATE Projects
+            SET [Name] = @Name, [Description] = @Description, LeadUserId = @LeadUserId, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+            WHERE Id = @Id AND IsActive = 1;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Name", input.Name.Trim());
+        command.Parameters.AddWithValue("@Description", input.Description.Trim());
+        command.Parameters.AddWithValue("@LeadUserId", leadUserId);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        command.Parameters.AddWithValue("@Id", projectId);
+        if (await command.ExecuteNonQueryAsync() == 0)
+        {
+            throw new InvalidOperationException("Project was not found or could not be updated.");
+        }
+    }
+
+    public async Task<IReadOnlyList<IssueSummary>> GetProjectWorkItemsAsync(int projectId, ProjectWorkItemFilter filter)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        return await GetIssueSummariesAsync(
+            connection,
+            filter.Search,
+            filter.Status,
+            projectId,
+            filter.IssueType,
+            filter.Priority,
+            filter.Assignee);
+    }
+
+    public async Task CreateUserAsync(UserCreateInput input)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var email = input.Email.Trim().ToLowerInvariant();
+
+        const string existsSql = "SELECT COUNT(*) FROM Users WHERE Email = @Email;";
+        await using var existsCommand = new SqlCommand(existsSql, connection);
+        existsCommand.Parameters.AddWithValue("@Email", email);
+        if (Convert.ToInt32(await existsCommand.ExecuteScalarAsync()) > 0)
+        {
+            throw new InvalidOperationException("An account with this email already exists.");
+        }
+
+        const string insertSql = """
+            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            OUTPUT INSERTED.Id
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), SYSUTCDATETIME(), NULL, NULL);
+            """;
+
+        await using var command = new SqlCommand(insertSql, connection);
+        command.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
+        command.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+        command.Parameters.AddWithValue("@Email", email);
+        command.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(input.Password));
+        var newId = Convert.ToInt32(await command.ExecuteScalarAsync());
+
+        const string selfAuditSql = """
+            UPDATE Users SET CreatedBy = Id, UpdatedBy = Id, UpdatedUtc = SYSUTCDATETIME() WHERE Id = @Id;
+            """;
+        await using var up = new SqlCommand(selfAuditSql, connection);
+        up.Parameters.AddWithValue("@Id", newId);
+        await up.ExecuteNonQueryAsync();
+    }
+
+    public async Task<bool> ValidateUserCredentialsAsync(string email, string password)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = "SELECT PasswordHash FROM Users WHERE Email = @Email;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Email", email.Trim().ToLowerInvariant());
+        var hash = (string?)await command.ExecuteScalarAsync();
+        return !string.IsNullOrWhiteSpace(hash) && BCrypt.Net.BCrypt.Verify(password, hash);
+    }
+
+    public async Task<int?> GetUserIdByEmailAsync(string email)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = "SELECT Id FROM Users WHERE Email = @Email;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Email", email.Trim().ToLowerInvariant());
+        var result = await command.ExecuteScalarAsync();
+        if (result is null || result == DBNull.Value)
+        {
+            return null;
+        }
+
+        return Convert.ToInt32(result);
+    }
+
+    public async Task<string?> GetUserEmailByIdAsync(int userId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = "SELECT Email FROM Users WHERE Id = @Id;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", userId);
+        var result = await command.ExecuteScalarAsync();
+        return result is string s ? s : null;
+    }
+
+    public async Task<string?> GetUserDisplayNameByEmailAsync(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT LTRIM(RTRIM(CONCAT(FirstName, ' ', LastName)))
+            FROM Users
+            WHERE LOWER(Email) = LOWER(@Email) AND IsActive = 1;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Email", email.Trim());
+        var result = await command.ExecuteScalarAsync();
+        return result is string s && !string.IsNullOrWhiteSpace(s) ? s : null;
+    }
+
+    public async Task<IReadOnlyList<string>> SearchUserDisplayNamesAsync(string? query, int take)
+    {
+        if (take < 1)
+        {
+            take = 20;
+        }
+
+        if (take > 100)
+        {
+            take = 100;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var q = query?.Trim() ?? string.Empty;
+        if (q.Length > 80)
+        {
+            q = q[..80];
+        }
+
+        // Empty @Q: return first N active users. Otherwise substring search on display name and email.
+        const string sql = """
+            SELECT TOP (@Take) LTRIM(RTRIM(CONCAT(FirstName, ' ', LastName))) AS DisplayName
+            FROM Users
+            WHERE IsActive = 1
+              AND (
+                    @Q = N''
+                 OR CHARINDEX(LOWER(@Q), LOWER(LTRIM(RTRIM(CONCAT(FirstName, N' ', LastName))))) > 0
+                 OR CHARINDEX(LOWER(@Q), LOWER(Email)) > 0
+              )
+            ORDER BY FirstName, LastName;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Take", take);
+        command.Parameters.AddWithValue("@Q", q);
+
+        var list = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            if (!reader.IsDBNull(0))
+            {
+                var name = reader.GetString(0);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    list.Add(name);
+                }
+            }
+        }
+
+        return list;
+    }
+
+    public async Task<Guid> CreateUserSessionAsync(int userId, string refreshTokenHash, string? userAgent, string? ip)
+    {
+        var id = Guid.NewGuid();
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var by = (object?)GetActorUserId() ?? (object)userId;
+
+        const string sql = """
+            INSERT INTO UserSessions (Id, UserId, RefreshTokenHash, LastActivityUtc, CreatedUtc, UpdatedUtc, UserAgent, IpAddress, CreatedBy, UpdatedBy)
+            VALUES (@Id, @UserId, @Hash, SYSUTCDATETIME(), SYSUTCDATETIME(), SYSUTCDATETIME(), @UserAgent, @Ip, @By, @By);
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", id);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@Hash", refreshTokenHash);
+        command.Parameters.AddWithValue("@UserAgent", (object?)userAgent ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Ip", (object?)ip ?? DBNull.Value);
+        command.Parameters.AddWithValue("@By", by);
+        await command.ExecuteNonQueryAsync();
+        return id;
+    }
+
+    public async Task<UserSessionRow?> GetUserSessionAsync(Guid id)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT Id, UserId, RefreshTokenHash, LastActivityUtc, RevokedUtc
+            FROM UserSessions
+            WHERE Id = @Id;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", id);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return null;
+        }
+
+        return new UserSessionRow
+        {
+            Id = reader.GetGuid(0),
+            UserId = reader.GetInt32(1),
+            RefreshTokenHash = reader.GetString(2),
+            LastActivityUtc = reader.GetDateTime(3),
+            RevokedUtc = reader.IsDBNull(4) ? null : reader.GetDateTime(4)
+        };
+    }
+
+    public async Task UpdateSessionLastActivityOnlyAsync(Guid id, DateTime lastActivityUtc)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string sql = """
+            UPDATE UserSessions
+            SET LastActivityUtc = @Last, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+            WHERE Id = @Id AND RevokedUtc IS NULL;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", id);
+        command.Parameters.AddWithValue("@Last", lastActivityUtc);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task UpdateSessionRefreshAndActivityAsync(Guid id, string newRefreshTokenHash, DateTime lastActivityUtc)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string sql = """
+            UPDATE UserSessions
+            SET RefreshTokenHash = @Hash, LastActivityUtc = @Last, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+            WHERE Id = @Id AND RevokedUtc IS NULL;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", id);
+        command.Parameters.AddWithValue("@Hash", newRefreshTokenHash);
+        command.Parameters.AddWithValue("@Last", lastActivityUtc);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task RevokeUserSessionAsync(Guid id)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string sql = """
+            UPDATE UserSessions
+            SET RevokedUtc = SYSUTCDATETIME(), UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+            WHERE Id = @Id AND RevokedUtc IS NULL;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", id);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task<IssueDetails?> GetIssueAsync(int issueId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string issueSql = """
+            SELECT i.Id, i.IssueKey, i.ProjectId, p.[Key], p.[Name], i.Title, i.Summary, i.[Description],
+                   i.IssueType, i.Priority, i.Status,
+                   CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName,
+                   CONCAT(ur.FirstName, ' ', ur.LastName) AS ReporterName,
+                   i.StoryPoints, i.CreatedUtc, i.UpdatedUtc,
+                   pl.ParentIssueId, parent.IssueKey, parent.Title, parent.IssueType
+            FROM Issues i
+            INNER JOIN Projects p ON p.Id = i.ProjectId
+            INNER JOIN Users ua ON ua.Id = i.AssigneeUserId
+            INNER JOIN Users ur ON ur.Id = i.ReporterUserId
+            LEFT JOIN IssueParentLinks pl ON pl.ChildIssueId = i.Id
+            LEFT JOIN Issues parent ON parent.Id = pl.ParentIssueId
+            WHERE i.Id = @Id;
+            """;
+
+        await using var issueCommand = new SqlCommand(issueSql, connection);
+        issueCommand.Parameters.AddWithValue("@Id", issueId);
+
+        await using var reader = await issueCommand.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return null;
+        }
+
+        var issue = new IssueDetails
+        {
+            Id = reader.GetInt32(0),
+            IssueKey = reader.GetString(1),
+            ProjectId = reader.GetInt32(2),
+            ProjectKey = reader.GetString(3),
+            ProjectName = reader.GetString(4),
+            Title = reader.GetString(5),
+            Summary = reader.GetString(6),
+            Description = reader.GetString(7),
+            IssueType = reader.GetString(8),
+            Priority = reader.GetString(9),
+            Status = reader.GetString(10),
+            Assignee = reader.GetString(11),
+            Reporter = reader.GetString(12),
+            StoryPoints = reader.IsDBNull(13) ? null : reader.GetInt32(13),
+            CreatedUtc = reader.GetDateTime(14),
+            UpdatedUtc = reader.GetDateTime(15),
+            ParentIssueId = reader.IsDBNull(16) ? null : reader.GetInt32(16),
+            ParentIssueKey = reader.IsDBNull(17) ? null : reader.GetString(17),
+            ParentTitle = reader.IsDBNull(18) ? null : reader.GetString(18),
+            ParentIssueType = reader.IsDBNull(19) ? null : reader.GetString(19)
+        };
+
+        await reader.CloseAsync();
+
+        const string childSql = """
+            SELECT i.Id, i.IssueKey, i.Title, i.IssueType
+            FROM IssueParentLinks l
+            INNER JOIN Issues i ON i.Id = l.ChildIssueId
+            WHERE l.ParentIssueId = @Id
+            ORDER BY i.IssueKey;
+            """;
+
+        await using (var childCmd = new SqlCommand(childSql, connection))
+        {
+            childCmd.Parameters.AddWithValue("@Id", issueId);
+            await using var ch = await childCmd.ExecuteReaderAsync();
+            while (await ch.ReadAsync())
+            {
+                issue.ChildIssues.Add(new LinkedIssueRef
+                {
+                    Id = ch.GetInt32(0),
+                    IssueKey = ch.GetString(1),
+                    Title = ch.GetString(2),
+                    IssueType = ch.GetString(3)
+                });
+            }
+        }
+
+        const string commentSql = """
+            SELECT c.Id, CONCAT(u.FirstName, ' ', u.LastName) AS AuthorName, c.Body, c.CreatedUtc
+            FROM Comments c
+            INNER JOIN Users u ON u.Id = c.AuthorUserId
+            WHERE c.IssueId = @IssueId
+            ORDER BY c.CreatedUtc DESC;
+            """;
+
+        await using var commentCommand = new SqlCommand(commentSql, connection);
+        commentCommand.Parameters.AddWithValue("@IssueId", issueId);
+        await using var commentReader = await commentCommand.ExecuteReaderAsync();
+        while (await commentReader.ReadAsync())
+        {
+            issue.Comments.Add(new IssueComment
+            {
+                Id = commentReader.GetInt32(0),
+                Author = commentReader.GetString(1),
+                Body = commentReader.GetString(2),
+                CreatedUtc = commentReader.GetDateTime(3)
+            });
+        }
+
+        return issue;
+    }
+
+    public async Task<IReadOnlyList<LookupItem>> GetProjectLookupAsync()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT Id, CONCAT([Key], ' - ', [Name])
+            FROM Projects
+            ORDER BY [Name];
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var items = new List<LookupItem>();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new LookupItem
+            {
+                Id = reader.GetInt32(0),
+                Label = reader.GetString(1)
+            });
+        }
+
+        return items;
+    }
+
+    public async Task<IReadOnlyList<LookupItem>> GetIssuesForParentLinkAsync(int projectId, string requiredParentIssueType)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT i.Id, CONCAT(i.IssueKey, N' — ', i.Title) AS Lbl
+            FROM Issues i
+            WHERE i.ProjectId = @ProjectId AND i.IssueType = @Type
+            ORDER BY i.IssueKey;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        command.Parameters.AddWithValue("@Type", requiredParentIssueType);
+        var list = new List<LookupItem>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            list.Add(new LookupItem { Id = reader.GetInt32(0), Label = reader.GetString(1) });
+        }
+
+        return list;
+    }
+
+    public async Task<string?> GetParentLinkValidationErrorAsync(int projectId, int? parentIssueId, string newIssueType)
+    {
+        if (string.Equals(newIssueType, IssueTypeExtensions.Epic, StringComparison.Ordinal))
+        {
+            return parentIssueId is > 0
+                ? "Epics are top-level work. Remove the parent link."
+                : null;
+        }
+
+        if (string.Equals(newIssueType, IssueTypeExtensions.Story, StringComparison.Ordinal))
+        {
+            if (parentIssueId is null or <= 0)
+            {
+                return "Select the epic this user story belongs to.";
+            }
+
+            return await VerifyParentIssueTypeAsync(projectId, parentIssueId.Value, IssueTypeExtensions.Epic, "The parent must be an epic in the same project.");
+        }
+
+        if (string.Equals(newIssueType, IssueTypeExtensions.Task, StringComparison.Ordinal) ||
+            string.Equals(newIssueType, IssueTypeExtensions.Bug, StringComparison.Ordinal))
+        {
+            if (parentIssueId is null or <= 0)
+            {
+                return "Select a user story to link this work item to.";
+            }
+
+            return await VerifyParentIssueTypeAsync(
+                projectId,
+                parentIssueId.Value,
+                IssueTypeExtensions.Story,
+                "The parent must be a user story in the same project.");
+        }
+
+        return null;
+    }
+
+    public async Task<int> CreateIssueAsync(IssueCreateInput input)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+
+        try
+        {
+            var projectKey = await GetProjectKeyAsync(connection, transaction, input.ProjectId);
+            var nextNumber = await GetNextIssueNumberAsync(connection, transaction, input.ProjectId);
+            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim());
+            var reporterUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Reporter.Trim());
+            var actor = GetActorUserId() ?? reporterUserId;
+            var by = (object)actor;
+
+            const string insertSql = """
+                INSERT INTO Issues
+                (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, Status, AssigneeUserId, ReporterUserId, StoryPoints, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                OUTPUT INSERTED.Id
+                VALUES
+                (@ProjectId, @IssueKey, @Title, @Summary, @Description, @IssueType, @Priority, @Status, @AssigneeUserId, @ReporterUserId, @StoryPoints, SYSUTCDATETIME(), SYSUTCDATETIME(), @By, @By);
+                """;
+
+            await using var command = new SqlCommand(insertSql, connection, transaction);
+            command.Parameters.AddWithValue("@ProjectId", input.ProjectId);
+            command.Parameters.AddWithValue("@IssueKey", $"{projectKey}-{nextNumber}");
+            command.Parameters.AddWithValue("@Title", input.Title);
+            command.Parameters.AddWithValue("@Summary", input.Summary);
+            command.Parameters.AddWithValue("@Description", input.Description);
+            command.Parameters.AddWithValue("@IssueType", input.IssueType);
+            command.Parameters.AddWithValue("@Priority", input.Priority);
+            command.Parameters.AddWithValue("@Status", input.Status);
+            command.Parameters.AddWithValue("@AssigneeUserId", assigneeUserId);
+            command.Parameters.AddWithValue("@ReporterUserId", reporterUserId);
+            command.Parameters.AddWithValue("@By", by);
+            command.Parameters.Add("@StoryPoints", SqlDbType.Int).Value = input.StoryPoints ?? (object)DBNull.Value;
+
+            var issueId = Convert.ToInt32(await command.ExecuteScalarAsync());
+            if (!string.Equals(input.IssueType, IssueTypeExtensions.Epic, StringComparison.Ordinal) &&
+                input.ParentIssueId is { } parentId and > 0)
+            {
+                const string linkSql = """
+                    INSERT INTO IssueParentLinks (ChildIssueId, ParentIssueId, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                    VALUES (@Child, @Parent, SYSUTCDATETIME(), SYSUTCDATETIME(), @By, @By);
+                    """;
+                await using var linkCmd = new SqlCommand(linkSql, connection, transaction);
+                linkCmd.Parameters.AddWithValue("@Child", issueId);
+                linkCmd.Parameters.AddWithValue("@Parent", parentId);
+                linkCmd.Parameters.AddWithValue("@By", by);
+                await linkCmd.ExecuteNonQueryAsync();
+            }
+
+            await transaction.CommitAsync();
+            return issueId;
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+    }
+
+    public async Task UpdateIssueStatusAsync(int issueId, string status)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string sql = """
+            UPDATE Issues
+            SET Status = @Status, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+            WHERE Id = @Id;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Status", status);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        command.Parameters.AddWithValue("@Id", issueId);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task UpdateIssueAsync(int issueId, IssueEditInput input)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Assignee.Trim());
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string sql = """
+            UPDATE Issues
+            SET Title = @Title,
+                Summary = @Summary,
+                [Description] = @Description,
+                IssueType = @IssueType,
+                Priority = @Priority,
+                Status = @Status,
+                AssigneeUserId = @AssigneeUserId,
+                StoryPoints = @StoryPoints,
+                UpdatedUtc = SYSUTCDATETIME(),
+                UpdatedBy = @UpdatedBy
+            WHERE Id = @Id;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Title", input.Title);
+        command.Parameters.AddWithValue("@Summary", input.Summary);
+        command.Parameters.AddWithValue("@Description", input.Description);
+        command.Parameters.AddWithValue("@IssueType", input.IssueType);
+        command.Parameters.AddWithValue("@Priority", input.Priority);
+        command.Parameters.AddWithValue("@Status", input.Status);
+        command.Parameters.AddWithValue("@AssigneeUserId", assigneeUserId);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        command.Parameters.Add("@StoryPoints", SqlDbType.Int).Value = input.StoryPoints ?? (object)DBNull.Value;
+        command.Parameters.AddWithValue("@Id", issueId);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task AddCommentAsync(int issueId, CommentInput input)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var authorUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Author.Trim());
+        var cBy = (object)authorUserId;
+
+        const string sql = """
+            INSERT INTO Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@IssueId, @AuthorUserId, @Body, SYSUTCDATETIME(), SYSUTCDATETIME(), @CBy, @CBy);
+
+            UPDATE Issues SET UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @IBy WHERE Id = @IssueId;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@IssueId", issueId);
+        command.Parameters.AddWithValue("@AuthorUserId", authorUserId);
+        command.Parameters.AddWithValue("@Body", input.Body);
+        command.Parameters.AddWithValue("@CBy", cBy);
+        var iBy = (object?)GetActorUserId() ?? cBy;
+        command.Parameters.AddWithValue("@IBy", iBy);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<string> GetProjectKeyAsync(SqlConnection connection, SqlTransaction transaction, int projectId)
+    {
+        const string sql = "SELECT [Key] FROM Projects WHERE Id = @ProjectId;";
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        var key = (string?)await command.ExecuteScalarAsync();
+        return string.IsNullOrWhiteSpace(key)
+            ? throw new InvalidOperationException("Selected project was not found.")
+            : key;
+    }
+
+    private static async Task<int> GetNextIssueNumberAsync(SqlConnection connection, SqlTransaction transaction, int projectId)
+    {
+        const string sql = """
+            SELECT ISNULL(MAX(CAST(SUBSTRING(IssueKey, CHARINDEX('-', IssueKey) + 1, 20) AS INT)), 0) + 1
+            FROM Issues
+            WHERE ProjectId = @ProjectId;
+            """;
+
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    private async Task<Dictionary<string, ProjectSummary>> GetProjectSummariesAsync(SqlConnection connection)
+    {
+        const string sql = """
+            SELECT p.Id, p.[Key], p.[Name], p.[Description],
+                   CONCAT(u.FirstName, ' ', u.LastName) AS LeadName
+            FROM Projects p
+            INNER JOIN Users u ON u.Id = p.LeadUserId;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var result = new Dictionary<string, ProjectSummary>(StringComparer.OrdinalIgnoreCase);
+        while (await reader.ReadAsync())
+        {
+            var project = new ProjectSummary
+            {
+                Id = reader.GetInt32(0),
+                Key = reader.GetString(1),
+                Name = reader.GetString(2),
+                Description = reader.GetString(3),
+                Lead = reader.GetString(4)
+            };
+            result[project.Key] = project;
+        }
+
+        return result;
+    }
+
+    private static async Task<IReadOnlyList<ProjectContributor>> GetProjectContributorsAsync(
+        SqlConnection connection, int projectId)
+    {
+        const string sql = """
+            SELECT DISTINCT u.Id, CONCAT(u.FirstName, N' ', u.LastName) AS FullName
+            FROM Users u
+            WHERE u.Id = (SELECT p.LeadUserId FROM Projects p WHERE p.Id = @Id)
+               OR u.Id IN (SELECT i.AssigneeUserId FROM Issues i WHERE i.ProjectId = @Id)
+               OR u.Id IN (SELECT i.ReporterUserId FROM Issues i WHERE i.ProjectId = @Id)
+               OR u.Id IN (
+                    SELECT c.AuthorUserId
+                    FROM Comments c
+                    INNER JOIN Issues i ON i.Id = c.IssueId
+                    WHERE i.ProjectId = @Id
+                  );
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", projectId);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        var list = new List<ProjectContributor>();
+        while (await reader.ReadAsync())
+        {
+            list.Add(new ProjectContributor
+            {
+                UserId = reader.GetInt32(0),
+                DisplayName = reader.GetString(1)
+            });
+        }
+
+        return list
+            .OrderBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static async Task<List<IssueSummary>> GetIssueSummariesAsync(
+        SqlConnection connection,
+        string? search,
+        string? status,
+        int? projectId,
+        string? issueType = null,
+        string? priority = null,
+        string? assigneeSubstr = null)
+    {
+        const string sql = """
+            SELECT i.Id, i.IssueKey, i.Title, i.Summary, p.[Key], i.Priority, i.Status, i.IssueType,
+                   CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName, i.AssigneeUserId, i.UpdatedUtc
+            FROM Issues i
+            INNER JOIN Projects p ON p.Id = i.ProjectId
+            INNER JOIN Users ua ON ua.Id = i.AssigneeUserId
+            WHERE (@ProjectId IS NULL OR i.ProjectId = @ProjectId)
+              AND (@Status IS NULL OR @Status = N'' OR i.Status = @Status)
+              AND (@IssueType IS NULL OR @IssueType = N'' OR i.IssueType = @IssueType)
+              AND (@Priority IS NULL OR @Priority = N'' OR i.Priority = @Priority)
+              AND (
+                    @AssigneeSubstr IS NULL
+                    OR @AssigneeSubstr = N''
+                    OR CONCAT(ua.FirstName, N' ', ua.LastName) LIKE N'%' + @AssigneeSubstr + N'%'
+                  )
+              AND (
+                    @Search IS NULL
+                    OR @Search = N''
+                    OR i.Title LIKE N'%' + @Search + N'%'
+                    OR i.Summary LIKE N'%' + @Search + N'%'
+                    OR i.IssueKey LIKE N'%' + @Search + N'%'
+                    OR CONCAT(ua.FirstName, N' ', ua.LastName) LIKE N'%' + @Search + N'%'
+                  )
+            ORDER BY i.UpdatedUtc DESC, i.CreatedUtc DESC;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@ProjectId", SqlDbType.Int).Value = projectId ?? (object)DBNull.Value;
+        command.Parameters.Add("@Status", SqlDbType.NVarChar, 40).Value = string.IsNullOrWhiteSpace(status) ? DBNull.Value : status;
+        command.Parameters.Add("@Search", SqlDbType.NVarChar, 140).Value = string.IsNullOrWhiteSpace(search) ? DBNull.Value : search;
+        command.Parameters.Add("@IssueType", SqlDbType.NVarChar, 24).Value = string.IsNullOrWhiteSpace(issueType) ? DBNull.Value : issueType;
+        command.Parameters.Add("@Priority", SqlDbType.NVarChar, 24).Value = string.IsNullOrWhiteSpace(priority) ? DBNull.Value : priority;
+        command.Parameters.Add("@AssigneeSubstr", SqlDbType.NVarChar, 80).Value = string.IsNullOrWhiteSpace(assigneeSubstr) ? DBNull.Value : assigneeSubstr;
+
+        await using var reader = await command.ExecuteReaderAsync();
+        var result = new List<IssueSummary>();
+        while (await reader.ReadAsync())
+        {
+            result.Add(new IssueSummary
+            {
+                Id = reader.GetInt32(0),
+                IssueKey = reader.GetString(1),
+                Title = reader.GetString(2),
+                Summary = reader.GetString(3),
+                ProjectKey = reader.GetString(4),
+                Priority = reader.GetString(5),
+                Status = reader.GetString(6),
+                IssueType = reader.GetString(7),
+                Assignee = reader.GetString(8),
+                AssigneeUserId = reader.GetInt32(9),
+                UpdatedUtc = reader.GetDateTime(10)
+            });
+        }
+
+        return result;
+    }
+
+    private async Task CreateDatabaseIfNeededAsync()
+    {
+        var builder = new SqlConnectionStringBuilder(_connectionString);
+        var databaseName = builder.InitialCatalog;
+        if (string.IsNullOrWhiteSpace(databaseName))
+        {
+            throw new InvalidOperationException("Initial Catalog must be configured.");
+        }
+
+        var escapedDatabaseName = databaseName.Replace("]", "]]", StringComparison.Ordinal);
+        var escapedLiteral = databaseName.Replace("'", "''", StringComparison.Ordinal);
+        builder.InitialCatalog = "master";
+
+        await using var connection = new SqlConnection(builder.ConnectionString);
+        await connection.OpenAsync();
+        var sql = $"IF DB_ID(N'{escapedLiteral}') IS NULL CREATE DATABASE [{escapedDatabaseName}];";
+        await using var command = new SqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task EnsureSchemaAsync(SqlConnection connection)
+    {
+        const string sql = """
+            IF OBJECT_ID(N'Users', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Users
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    FirstName NVARCHAR(80) NOT NULL,
+                    LastName NVARCHAR(80) NOT NULL,
+                    Email NVARCHAR(200) NOT NULL UNIQUE,
+                    PasswordHash NVARCHAR(255) NOT NULL,
+                    IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive DEFAULT (1),
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Users_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Users_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_Users_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_Users_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+            END;
+
+            IF OBJECT_ID(N'Projects', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Projects
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    [Key] NVARCHAR(16) NOT NULL UNIQUE,
+                    [Name] NVARCHAR(120) NOT NULL,
+                    [Description] NVARCHAR(400) NOT NULL,
+                    LeadUserId INT NOT NULL,
+                    IsActive BIT NOT NULL CONSTRAINT DF_Projects_IsActive DEFAULT (1),
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_Projects_Users_Lead FOREIGN KEY (LeadUserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_Projects_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_Projects_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+            END;
+
+            IF OBJECT_ID(N'Issues', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Issues
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    ProjectId INT NOT NULL,
+                    IssueKey NVARCHAR(24) NOT NULL UNIQUE,
+                    Title NVARCHAR(140) NOT NULL,
+                    Summary NVARCHAR(240) NOT NULL,
+                    [Description] NVARCHAR(MAX) NOT NULL,
+                    IssueType NVARCHAR(24) NOT NULL,
+                    Priority NVARCHAR(24) NOT NULL,
+                    Status NVARCHAR(24) NOT NULL,
+                    AssigneeUserId INT NOT NULL,
+                    ReporterUserId INT NOT NULL,
+                    StoryPoints INT NULL,
+                    CreatedUtc DATETIME2 NOT NULL,
+                    UpdatedUtc DATETIME2 NOT NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_Issues_Projects FOREIGN KEY (ProjectId) REFERENCES Projects(Id),
+                    CONSTRAINT FK_Issues_Users_Assignee FOREIGN KEY (AssigneeUserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_Issues_Users_Reporter FOREIGN KEY (ReporterUserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_Issues_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_Issues_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+            END;
+
+            IF OBJECT_ID(N'IssueParentLinks', N'U') IS NULL
+            BEGIN
+                CREATE TABLE IssueParentLinks
+                (
+                    ChildIssueId INT NOT NULL PRIMARY KEY,
+                    ParentIssueId INT NOT NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_IssueParentLinks_Created DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_IssueParentLinks_Updated DEFAULT (SYSUTCDATETIME()),
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_IssueParentLinks_Child FOREIGN KEY (ChildIssueId) REFERENCES Issues(Id) ON DELETE CASCADE,
+                    CONSTRAINT FK_IssueParentLinks_Parent FOREIGN KEY (ParentIssueId) REFERENCES Issues(Id) ON DELETE NO ACTION,
+                    CONSTRAINT FK_IssueParentLinks_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_IssueParentLinks_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+                CREATE NONCLUSTERED INDEX IX_IssueParentLinks_Parent ON IssueParentLinks(ParentIssueId);
+            END;
+
+            IF OBJECT_ID(N'IssueParentLinks', N'U') IS NOT NULL
+                AND EXISTS (
+                    SELECT 1
+                    FROM sys.foreign_keys fk
+                    WHERE fk.name = N'FK_IssueParentLinks_Parent'
+                      AND fk.parent_object_id = OBJECT_ID(N'IssueParentLinks')
+                      AND fk.delete_referential_action = 1
+                )
+            BEGIN
+                ALTER TABLE IssueParentLinks DROP CONSTRAINT FK_IssueParentLinks_Parent;
+                ALTER TABLE IssueParentLinks
+                    WITH CHECK
+                    ADD CONSTRAINT FK_IssueParentLinks_Parent
+                    FOREIGN KEY (ParentIssueId) REFERENCES Issues (Id) ON DELETE NO ACTION;
+            END;
+
+            IF OBJECT_ID(N'Comments', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Comments
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    IssueId INT NOT NULL,
+                    AuthorUserId INT NOT NULL,
+                    Body NVARCHAR(MAX) NOT NULL,
+                    CreatedUtc DATETIME2 NOT NULL,
+                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Comments_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_Comments_Issues FOREIGN KEY (IssueId) REFERENCES Issues(Id),
+                    CONSTRAINT FK_Comments_Users_Author FOREIGN KEY (AuthorUserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_Comments_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_Comments_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+            END;
+
+            IF OBJECT_ID(N'AuditEvents', N'U') IS NULL
+            BEGIN
+                CREATE TABLE AuditEvents
+                (
+                    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+                    EntityType NVARCHAR(32) NOT NULL,
+                    EntityId INT NOT NULL,
+                    ActionType NVARCHAR(16) NOT NULL,
+                    ActorUserId INT NULL,
+                    Description NVARCHAR(400) NULL,
+                    CorrelationId UNIQUEIDENTIFIER NULL,
+                    IpAddress NVARCHAR(64) NULL,
+                    UserAgent NVARCHAR(256) NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_AuditEvents_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    CONSTRAINT FK_AuditEvents_Users_ActorUserId FOREIGN KEY (ActorUserId) REFERENCES Users(Id),
+                    CONSTRAINT CK_AuditEvents_EntityType CHECK (EntityType IN (N'User', N'Project', N'Issue', N'Comment')),
+                    CONSTRAINT CK_AuditEvents_ActionType CHECK (ActionType IN (N'Create', N'Update', N'Delete', N'StatusChange', N'Login'))
+                );
+            END;
+
+            IF OBJECT_ID(N'AuditFieldChanges', N'U') IS NULL
+            BEGIN
+                CREATE TABLE AuditFieldChanges
+                (
+                    Id BIGINT IDENTITY(1,1) PRIMARY KEY,
+                    AuditEventId BIGINT NOT NULL,
+                    FieldName NVARCHAR(128) NOT NULL,
+                    OldValue NVARCHAR(MAX) NULL,
+                    NewValue NVARCHAR(MAX) NULL,
+                    CONSTRAINT FK_AuditFieldChanges_AuditEvents_AuditEventId
+                        FOREIGN KEY (AuditEventId) REFERENCES AuditEvents(Id) ON DELETE CASCADE
+                );
+            END;
+
+            IF OBJECT_ID(N'UserSessions', N'U') IS NULL
+            BEGIN
+                CREATE TABLE UserSessions
+                (
+                    Id UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_UserSessions PRIMARY KEY,
+                    UserId INT NOT NULL,
+                    RefreshTokenHash NVARCHAR(128) NOT NULL,
+                    LastActivityUtc DATETIME2(3) NOT NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_UserSessions_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_UserSessions_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+                    RevokedUtc DATETIME2(3) NULL,
+                    UserAgent NVARCHAR(256) NULL,
+                    IpAddress NVARCHAR(64) NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_UserSessions_Users FOREIGN KEY (UserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_UserSessions_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_UserSessions_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+                CREATE INDEX IX_UserSessions_UserId ON UserSessions(UserId);
+            END;
+
+            IF COL_LENGTH('UserSessions', 'RememberMe') IS NOT NULL
+            BEGIN
+                DECLARE @UserSessionsRememberMeDef sysname;
+                DECLARE @UserSessionsDropDefSql NVARCHAR(600);
+                SELECT @UserSessionsRememberMeDef = d.name
+                FROM sys.default_constraints d
+                INNER JOIN sys.columns c ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id
+                WHERE c.object_id = OBJECT_ID('UserSessions') AND c.name = N'RememberMe';
+                IF @UserSessionsRememberMeDef IS NOT NULL
+                BEGIN
+                    SET @UserSessionsDropDefSql = N'ALTER TABLE UserSessions DROP CONSTRAINT ' + QUOTENAME(@UserSessionsRememberMeDef);
+                    EXEC(@UserSessionsDropDefSql);
+                END
+                ALTER TABLE UserSessions DROP COLUMN RememberMe;
+            END;
+
+            /* Align existing minimal schemas with WorkOps/Database/fresh-db.sql (needed by audit triggers). */
+            IF COL_LENGTH('Users', 'IsActive') IS NULL
+                ALTER TABLE Users ADD IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive_Rtm DEFAULT(1);
+            IF COL_LENGTH('Users', 'UpdatedUtc') IS NULL
+                ALTER TABLE Users ADD UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Users_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+            IF COL_LENGTH('Projects', 'IsActive') IS NULL
+                ALTER TABLE Projects ADD IsActive BIT NOT NULL CONSTRAINT DF_Projects_IsActive_Rtm DEFAULT(1);
+            IF COL_LENGTH('Projects', 'CreatedUtc') IS NULL
+                ALTER TABLE Projects ADD CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_CreatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+            IF COL_LENGTH('Projects', 'UpdatedUtc') IS NULL
+                ALTER TABLE Projects ADD UpdatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+
+            /* Row audit: CreatedBy / UpdatedBy (INT NULL) + missing timestamps on child tables. */
+            IF COL_LENGTH('Users', 'CreatedBy') IS NULL ALTER TABLE Users ADD CreatedBy INT NULL;
+            IF COL_LENGTH('Users', 'UpdatedBy') IS NULL ALTER TABLE Users ADD UpdatedBy INT NULL;
+            IF COL_LENGTH('Users', 'CreatedBy') IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Users_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'Users'))
+                ALTER TABLE Users ADD CONSTRAINT FK_Users_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id);
+            IF COL_LENGTH('Users', 'UpdatedBy') IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Users_Users_UpdatedBy' AND parent_object_id = OBJECT_ID(N'Users'))
+                ALTER TABLE Users ADD CONSTRAINT FK_Users_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
+
+            IF COL_LENGTH('Projects', 'CreatedBy') IS NULL ALTER TABLE Projects ADD CreatedBy INT NULL;
+            IF COL_LENGTH('Projects', 'UpdatedBy') IS NULL ALTER TABLE Projects ADD UpdatedBy INT NULL;
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Projects_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'Projects'))
+                AND COL_LENGTH('Projects', 'CreatedBy') IS NOT NULL
+                ALTER TABLE Projects ADD CONSTRAINT FK_Projects_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id);
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Projects_Users_UpdatedBy' AND parent_object_id = OBJECT_ID(N'Projects'))
+                AND COL_LENGTH('Projects', 'UpdatedBy') IS NOT NULL
+                ALTER TABLE Projects ADD CONSTRAINT FK_Projects_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
+
+            IF COL_LENGTH('Issues', 'CreatedBy') IS NULL ALTER TABLE Issues ADD CreatedBy INT NULL;
+            IF COL_LENGTH('Issues', 'UpdatedBy') IS NULL ALTER TABLE Issues ADD UpdatedBy INT NULL;
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Issues_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'Issues'))
+                AND COL_LENGTH('Issues', 'CreatedBy') IS NOT NULL
+                ALTER TABLE Issues ADD CONSTRAINT FK_Issues_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id);
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Issues_Users_UpdatedBy' AND parent_object_id = OBJECT_ID(N'Issues'))
+                AND COL_LENGTH('Issues', 'UpdatedBy') IS NOT NULL
+                ALTER TABLE Issues ADD CONSTRAINT FK_Issues_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
+
+            IF COL_LENGTH('IssueParentLinks', 'UpdatedUtc') IS NULL
+                ALTER TABLE IssueParentLinks ADD UpdatedUtc DATETIME2(3) NOT NULL
+                    CONSTRAINT DF_IssueParentLinks_Updated DEFAULT (SYSUTCDATETIME());
+            IF COL_LENGTH('IssueParentLinks', 'CreatedBy') IS NULL ALTER TABLE IssueParentLinks ADD CreatedBy INT NULL;
+            IF COL_LENGTH('IssueParentLinks', 'UpdatedBy') IS NULL ALTER TABLE IssueParentLinks ADD UpdatedBy INT NULL;
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_IssueParentLinks_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'IssueParentLinks'))
+                AND COL_LENGTH('IssueParentLinks', 'CreatedBy') IS NOT NULL
+                ALTER TABLE IssueParentLinks ADD CONSTRAINT FK_IssueParentLinks_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id);
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_IssueParentLinks_Users_UpdatedBy' AND parent_object_id = OBJECT_ID(N'IssueParentLinks'))
+                AND COL_LENGTH('IssueParentLinks', 'UpdatedBy') IS NOT NULL
+                ALTER TABLE IssueParentLinks ADD CONSTRAINT FK_IssueParentLinks_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
+
+            IF COL_LENGTH('Comments', 'UpdatedUtc') IS NULL
+                ALTER TABLE Comments ADD UpdatedUtc DATETIME2(3) NOT NULL
+                    CONSTRAINT DF_Comments_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+            IF COL_LENGTH('Comments', 'CreatedBy') IS NULL ALTER TABLE Comments ADD CreatedBy INT NULL;
+            IF COL_LENGTH('Comments', 'UpdatedBy') IS NULL ALTER TABLE Comments ADD UpdatedBy INT NULL;
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Comments_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'Comments'))
+                AND COL_LENGTH('Comments', 'CreatedBy') IS NOT NULL
+                ALTER TABLE Comments ADD CONSTRAINT FK_Comments_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id);
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Comments_Users_UpdatedBy' AND parent_object_id = OBJECT_ID(N'Comments'))
+                AND COL_LENGTH('Comments', 'UpdatedBy') IS NOT NULL
+                ALTER TABLE Comments ADD CONSTRAINT FK_Comments_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
+
+            IF COL_LENGTH('UserSessions', 'UpdatedUtc') IS NULL
+                ALTER TABLE UserSessions ADD UpdatedUtc DATETIME2(3) NOT NULL
+                    CONSTRAINT DF_UserSessions_UpdatedUtc_Rtm DEFAULT (SYSUTCDATETIME());
+            IF COL_LENGTH('UserSessions', 'CreatedBy') IS NULL ALTER TABLE UserSessions ADD CreatedBy INT NULL;
+            IF COL_LENGTH('UserSessions', 'UpdatedBy') IS NULL ALTER TABLE UserSessions ADD UpdatedBy INT NULL;
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_UserSessions_Users_CreatedBy' AND parent_object_id = OBJECT_ID(N'UserSessions'))
+                AND COL_LENGTH('UserSessions', 'CreatedBy') IS NOT NULL
+                ALTER TABLE UserSessions ADD CONSTRAINT FK_UserSessions_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id);
+            IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_UserSessions_Users_UpdatedBy' AND parent_object_id = OBJECT_ID(N'UserSessions'))
+                AND COL_LENGTH('UserSessions', 'UpdatedBy') IS NOT NULL
+                ALTER TABLE UserSessions ADD CONSTRAINT FK_UserSessions_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id);
+
+            IF OBJECT_ID(N'TR_Users_Audit', N'TR') IS NOT NULL DROP TRIGGER TR_Users_Audit;
+            IF OBJECT_ID(N'TR_Projects_Audit', N'TR') IS NOT NULL DROP TRIGGER TR_Projects_Audit;
+            IF OBJECT_ID(N'TR_Issues_Audit', N'TR') IS NOT NULL DROP TRIGGER TR_Issues_Audit;
+            IF OBJECT_ID(N'TR_Comments_Audit', N'TR') IS NOT NULL DROP TRIGGER TR_Comments_Audit;
+
+            EXEC(N'
+                    CREATE TRIGGER TR_Users_Audit
+                    ON Users
+                    AFTER INSERT, UPDATE, DELETE
+                    AS
+                    BEGIN
+                        SET NOCOUNT ON;
+
+                        DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
+
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
+                        SELECT
+                            N''User'',
+                            src.EntityId,
+                            src.ActionType,
+                            NULL,
+                            src.[Description],
+                            SYSUTCDATETIME()
+                        FROM
+                        (
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''User created.'' AS [Description]
+                            FROM inserted i
+                            LEFT JOIN deleted d ON d.Id = i.Id
+                            WHERE d.Id IS NULL
+                            UNION ALL
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''User deleted.'' AS [Description]
+                            FROM deleted d
+                            LEFT JOIN inserted i ON i.Id = d.Id
+                            WHERE i.Id IS NULL
+                            UNION ALL
+                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''User updated.'' AS [Description]
+                            FROM inserted i
+                            INNER JOIN deleted d ON d.Id = i.Id
+                        ) src;
+
+                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        SELECT
+                            e.AuditEventId,
+                            x.FieldName,
+                            x.OldValue,
+                            x.NewValue
+                        FROM inserted i
+                        INNER JOIN deleted d ON d.Id = i.Id
+                        INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType = N''Update''
+                        CROSS APPLY
+                        (
+                            VALUES
+                                (N''FirstName'', CONVERT(NVARCHAR(MAX), d.FirstName), CONVERT(NVARCHAR(MAX), i.FirstName)),
+                                (N''LastName'', CONVERT(NVARCHAR(MAX), d.LastName), CONVERT(NVARCHAR(MAX), i.LastName)),
+                                (N''Email'', CONVERT(NVARCHAR(MAX), d.Email), CONVERT(NVARCHAR(MAX), i.Email)),
+                                (N''PasswordHash'', CONVERT(NVARCHAR(MAX), d.PasswordHash), CONVERT(NVARCHAR(MAX), i.PasswordHash)),
+                                (N''IsActive'', CONVERT(NVARCHAR(MAX), d.IsActive), CONVERT(NVARCHAR(MAX), i.IsActive)),
+                                (N''CreatedBy'', CONVERT(NVARCHAR(MAX), d.CreatedBy), CONVERT(NVARCHAR(MAX), i.CreatedBy)),
+                                (N''UpdatedBy'', CONVERT(NVARCHAR(MAX), d.UpdatedBy), CONVERT(NVARCHAR(MAX), i.UpdatedBy)),
+                                (N''CreatedUtc'', CONVERT(NVARCHAR(MAX), d.CreatedUtc, 127), CONVERT(NVARCHAR(MAX), i.CreatedUtc, 127)),
+                                (N''UpdatedUtc'', CONVERT(NVARCHAR(MAX), d.UpdatedUtc, 127), CONVERT(NVARCHAR(MAX), i.UpdatedUtc, 127))
+                        ) x(FieldName, OldValue, NewValue)
+                        WHERE ISNULL(x.OldValue, N'''') <> ISNULL(x.NewValue, N'''');
+                    END;
+                ');
+
+            EXEC(N'
+                    CREATE TRIGGER TR_Projects_Audit
+                    ON Projects
+                    AFTER INSERT, UPDATE, DELETE
+                    AS
+                    BEGIN
+                        SET NOCOUNT ON;
+
+                        DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
+
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
+                        SELECT
+                            N''Project'',
+                            src.EntityId,
+                            src.ActionType,
+                            NULL,
+                            src.[Description],
+                            SYSUTCDATETIME()
+                        FROM
+                        (
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Project created.'' AS [Description]
+                            FROM inserted i
+                            LEFT JOIN deleted d ON d.Id = i.Id
+                            WHERE d.Id IS NULL
+                            UNION ALL
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Project deleted.'' AS [Description]
+                            FROM deleted d
+                            LEFT JOIN inserted i ON i.Id = d.Id
+                            WHERE i.Id IS NULL
+                            UNION ALL
+                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''Project updated.'' AS [Description]
+                            FROM inserted i
+                            INNER JOIN deleted d ON d.Id = i.Id
+                        ) src;
+
+                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        SELECT
+                            e.AuditEventId,
+                            x.FieldName,
+                            x.OldValue,
+                            x.NewValue
+                        FROM inserted i
+                        INNER JOIN deleted d ON d.Id = i.Id
+                        INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType = N''Update''
+                        CROSS APPLY
+                        (
+                            VALUES
+                                (N''Key'', CONVERT(NVARCHAR(MAX), d.[Key]), CONVERT(NVARCHAR(MAX), i.[Key])),
+                                (N''Name'', CONVERT(NVARCHAR(MAX), d.[Name]), CONVERT(NVARCHAR(MAX), i.[Name])),
+                                (N''Description'', CONVERT(NVARCHAR(MAX), d.[Description]), CONVERT(NVARCHAR(MAX), i.[Description])),
+                                (N''LeadUserId'', CONVERT(NVARCHAR(MAX), d.LeadUserId), CONVERT(NVARCHAR(MAX), i.LeadUserId)),
+                                (N''IsActive'', CONVERT(NVARCHAR(MAX), d.IsActive), CONVERT(NVARCHAR(MAX), i.IsActive)),
+                                (N''CreatedBy'', CONVERT(NVARCHAR(MAX), d.CreatedBy), CONVERT(NVARCHAR(MAX), i.CreatedBy)),
+                                (N''UpdatedBy'', CONVERT(NVARCHAR(MAX), d.UpdatedBy), CONVERT(NVARCHAR(MAX), i.UpdatedBy)),
+                                (N''CreatedUtc'', CONVERT(NVARCHAR(MAX), d.CreatedUtc, 127), CONVERT(NVARCHAR(MAX), i.CreatedUtc, 127)),
+                                (N''UpdatedUtc'', CONVERT(NVARCHAR(MAX), d.UpdatedUtc, 127), CONVERT(NVARCHAR(MAX), i.UpdatedUtc, 127))
+                        ) x(FieldName, OldValue, NewValue)
+                        WHERE ISNULL(x.OldValue, N'''') <> ISNULL(x.NewValue, N'''');
+                    END;
+                ');
+
+            EXEC(N'
+                    CREATE TRIGGER TR_Issues_Audit
+                    ON Issues
+                    AFTER INSERT, UPDATE, DELETE
+                    AS
+                    BEGIN
+                        SET NOCOUNT ON;
+
+                        DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
+
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
+                        SELECT
+                            N''Issue'',
+                            src.EntityId,
+                            src.ActionType,
+                            NULL,
+                            src.[Description],
+                            SYSUTCDATETIME()
+                        FROM
+                        (
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Issue created.'' AS [Description]
+                            FROM inserted i
+                            LEFT JOIN deleted d ON d.Id = i.Id
+                            WHERE d.Id IS NULL
+                            UNION ALL
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Issue deleted.'' AS [Description]
+                            FROM deleted d
+                            LEFT JOIN inserted i ON i.Id = d.Id
+                            WHERE i.Id IS NULL
+                            UNION ALL
+                            SELECT
+                                i.Id AS EntityId,
+                                CASE WHEN ISNULL(d.[Status], N'''') <> ISNULL(i.[Status], N'''') THEN N''StatusChange'' ELSE N''Update'' END AS ActionType,
+                                CASE WHEN ISNULL(d.[Status], N'''') <> ISNULL(i.[Status], N'''') THEN N''Issue status changed.'' ELSE N''Issue updated.'' END AS [Description]
+                            FROM inserted i
+                            INNER JOIN deleted d ON d.Id = i.Id
+                        ) src;
+
+                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        SELECT
+                            e.AuditEventId,
+                            x.FieldName,
+                            x.OldValue,
+                            x.NewValue
+                        FROM inserted i
+                        INNER JOIN deleted d ON d.Id = i.Id
+                        INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType IN (N''Update'', N''StatusChange'')
+                        CROSS APPLY
+                        (
+                            VALUES
+                                (N''ProjectId'', CONVERT(NVARCHAR(MAX), d.ProjectId), CONVERT(NVARCHAR(MAX), i.ProjectId)),
+                                (N''IssueKey'', CONVERT(NVARCHAR(MAX), d.IssueKey), CONVERT(NVARCHAR(MAX), i.IssueKey)),
+                                (N''Title'', CONVERT(NVARCHAR(MAX), d.Title), CONVERT(NVARCHAR(MAX), i.Title)),
+                                (N''Summary'', CONVERT(NVARCHAR(MAX), d.Summary), CONVERT(NVARCHAR(MAX), i.Summary)),
+                                (N''Description'', CONVERT(NVARCHAR(MAX), d.[Description]), CONVERT(NVARCHAR(MAX), i.[Description])),
+                                (N''IssueType'', CONVERT(NVARCHAR(MAX), d.IssueType), CONVERT(NVARCHAR(MAX), i.IssueType)),
+                                (N''Priority'', CONVERT(NVARCHAR(MAX), d.Priority), CONVERT(NVARCHAR(MAX), i.Priority)),
+                                (N''Status'', CONVERT(NVARCHAR(MAX), d.[Status]), CONVERT(NVARCHAR(MAX), i.[Status])),
+                                (N''AssigneeUserId'', CONVERT(NVARCHAR(MAX), d.AssigneeUserId), CONVERT(NVARCHAR(MAX), i.AssigneeUserId)),
+                                (N''ReporterUserId'', CONVERT(NVARCHAR(MAX), d.ReporterUserId), CONVERT(NVARCHAR(MAX), i.ReporterUserId)),
+                                (N''StoryPoints'', CONVERT(NVARCHAR(MAX), d.StoryPoints), CONVERT(NVARCHAR(MAX), i.StoryPoints)),
+                                (N''CreatedBy'', CONVERT(NVARCHAR(MAX), d.CreatedBy), CONVERT(NVARCHAR(MAX), i.CreatedBy)),
+                                (N''UpdatedBy'', CONVERT(NVARCHAR(MAX), d.UpdatedBy), CONVERT(NVARCHAR(MAX), i.UpdatedBy)),
+                                (N''CreatedUtc'', CONVERT(NVARCHAR(MAX), d.CreatedUtc, 127), CONVERT(NVARCHAR(MAX), i.CreatedUtc, 127)),
+                                (N''UpdatedUtc'', CONVERT(NVARCHAR(MAX), d.UpdatedUtc, 127), CONVERT(NVARCHAR(MAX), i.UpdatedUtc, 127))
+                        ) x(FieldName, OldValue, NewValue)
+                        WHERE ISNULL(x.OldValue, N'''') <> ISNULL(x.NewValue, N'''');
+                    END;
+                ');
+
+            EXEC(N'
+                    CREATE TRIGGER TR_Comments_Audit
+                    ON Comments
+                    AFTER INSERT, UPDATE, DELETE
+                    AS
+                    BEGIN
+                        SET NOCOUNT ON;
+
+                        DECLARE @Events TABLE (AuditEventId BIGINT NOT NULL, EntityId INT NOT NULL, ActionType NVARCHAR(16) NOT NULL);
+
+                        INSERT INTO AuditEvents (EntityType, EntityId, ActionType, ActorUserId, [Description], CreatedUtc)
+                        OUTPUT INSERTED.Id, INSERTED.EntityId, INSERTED.ActionType INTO @Events(AuditEventId, EntityId, ActionType)
+                        SELECT
+                            N''Comment'',
+                            src.EntityId,
+                            src.ActionType,
+                            NULL,
+                            src.[Description],
+                            SYSUTCDATETIME()
+                        FROM
+                        (
+                            SELECT i.Id AS EntityId, N''Create'' AS ActionType, N''Comment created.'' AS [Description]
+                            FROM inserted i
+                            LEFT JOIN deleted d ON d.Id = i.Id
+                            WHERE d.Id IS NULL
+                            UNION ALL
+                            SELECT d.Id AS EntityId, N''Delete'' AS ActionType, N''Comment deleted.'' AS [Description]
+                            FROM deleted d
+                            LEFT JOIN inserted i ON i.Id = d.Id
+                            WHERE i.Id IS NULL
+                            UNION ALL
+                            SELECT i.Id AS EntityId, N''Update'' AS ActionType, N''Comment updated.'' AS [Description]
+                            FROM inserted i
+                            INNER JOIN deleted d ON d.Id = i.Id
+                        ) src;
+
+                        INSERT INTO AuditFieldChanges (AuditEventId, FieldName, OldValue, NewValue)
+                        SELECT
+                            e.AuditEventId,
+                            x.FieldName,
+                            x.OldValue,
+                            x.NewValue
+                        FROM inserted i
+                        INNER JOIN deleted d ON d.Id = i.Id
+                        INNER JOIN @Events e ON e.EntityId = i.Id AND e.ActionType = N''Update''
+                        CROSS APPLY
+                        (
+                            VALUES
+                                (N''IssueId'', CONVERT(NVARCHAR(MAX), d.IssueId), CONVERT(NVARCHAR(MAX), i.IssueId)),
+                                (N''AuthorUserId'', CONVERT(NVARCHAR(MAX), d.AuthorUserId), CONVERT(NVARCHAR(MAX), i.AuthorUserId)),
+                                (N''Body'', CONVERT(NVARCHAR(MAX), d.Body), CONVERT(NVARCHAR(MAX), i.Body)),
+                                (N''CreatedBy'', CONVERT(NVARCHAR(MAX), d.CreatedBy), CONVERT(NVARCHAR(MAX), i.CreatedBy)),
+                                (N''UpdatedBy'', CONVERT(NVARCHAR(MAX), d.UpdatedBy), CONVERT(NVARCHAR(MAX), i.UpdatedBy)),
+                                (N''CreatedUtc'', CONVERT(NVARCHAR(MAX), d.CreatedUtc, 127), CONVERT(NVARCHAR(MAX), i.CreatedUtc, 127)),
+                                (N''UpdatedUtc'', CONVERT(NVARCHAR(MAX), d.UpdatedUtc, 127), CONVERT(NVARCHAR(MAX), i.UpdatedUtc, 127))
+                        ) x(FieldName, OldValue, NewValue)
+                        WHERE ISNULL(x.OldValue, N'''') <> ISNULL(x.NewValue, N'''');
+                    END;
+                ');
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task SeedAsync(SqlConnection connection)
+    {
+        const string countSql = "SELECT COUNT(*) FROM Projects;";
+        await using var countCommand = new SqlCommand(countSql, connection);
+        if (Convert.ToInt32(await countCommand.ExecuteScalarAsync()) > 0)
+        {
+            return;
+        }
+
+        _logger.LogInformation("Seeding WorkOps sample data.");
+        var hash = BCrypt.Net.BCrypt.HashPassword("Test@123");
+
+        var users = new (string First, string Last, string Email)[]
+        {
+            ("Ava", "Patel", "ava.patel@seed.local"),
+            ("Noah", "Kim", "noah.kim@seed.local"),
+            ("Maya", "Chen", "maya.chen@seed.local"),
+            ("Liam", "Scott", "liam.scott@seed.local"),
+            ("Sara", "Ali", "sara.ali@seed.local"),
+            ("Emma", "Reed", "emma.reed@seed.local"),
+            ("Ibrahim", "Khan", "ibrahim.khan@seed.local"),
+            ("Jules", "Martin", "jules.martin@seed.local")
+        };
+
+        const string userSql = """
+            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc)
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), SYSUTCDATETIME());
+            """;
+
+        foreach (var user in users)
+        {
+            await using var command = new SqlCommand(userSql, connection);
+            command.Parameters.AddWithValue("@FirstName", user.First);
+            command.Parameters.AddWithValue("@LastName", user.Last);
+            command.Parameters.AddWithValue("@Email", user.Email);
+            command.Parameters.AddWithValue("@PasswordHash", hash);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        const string selfAuditUsers = "UPDATE u SET u.CreatedBy = u.Id, u.UpdatedBy = u.Id FROM Users u WHERE u.Email LIKE N'%@seed.local';";
+        await using (var selfCmd = new SqlCommand(selfAuditUsers, connection))
+        {
+            await selfCmd.ExecuteNonQueryAsync();
+        }
+
+        const string dataSql = """
+            INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
+            VALUES
+              ('PLAT', 'Platform Reliability', 'Shared services, API infrastructure, and release readiness for the platform team.',
+                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
+                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
+                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
+                SYSUTCDATETIME(), SYSUTCDATETIME()),
+              ('GROW', 'Growth Campaign Engine', 'Experiment delivery, onboarding funnel optimization, and campaign tooling for acquisition squads.',
+                (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
+                (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
+                (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
+                SYSUTCDATETIME(), SYSUTCDATETIME());
+
+            INSERT INTO Issues (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, Status, AssigneeUserId, ReporterUserId, StoryPoints, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES
+              (1, 'PLAT-1', 'Stabilize release deployment pipeline', 'Intermittent failures are blocking release candidates.',
+               'Investigate failing deployment jobs, add retry logic, and improve rollback visibility for release managers.',
+               'Bug', 'High', 'InProgress',
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 8, SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local')),
+              (1, 'PLAT-2', 'Create production incident drill checklist', 'Team needs a reusable runbook for on-call drills.',
+               'Draft a checklist covering alert triage, escalation handoff, and postmortem capture for practice incidents.',
+               'Task', 'Medium', 'Backlog',
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'liam.scott@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 3, SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local')),
+              (2, 'GROW-1', 'Design experiment brief for onboarding flow', 'Define the success metrics and rollout sequence.',
+               'Capture hypothesis, segments, KPI targets, and owner responsibilities before implementation begins.',
+               'Epic', 'Low', 'Done',
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'emma.reed@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'), 2, SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'));
+
+            INSERT INTO Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES
+              (1, (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
+               'Release engineering confirmed the failure pattern appears only on parallel deploy steps.',
+               SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local')),
+              (1, (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
+               'Retry guardrails are in progress. I am validating the rollback path next.',
+               SYSUTCDATETIME(), SYSUTCDATETIME(),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
+               (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'));
+            """;
+
+        await using var dataCommand = new SqlCommand(dataSql, connection);
+        await dataCommand.ExecuteNonQueryAsync();
+    }
+
+    private async Task<string?> VerifyParentIssueTypeAsync(
+        int projectId,
+        int parentIssueId,
+        string expectedParentType,
+        string typeOrProjectMismatchMessage)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        const string sql = "SELECT ProjectId, IssueType FROM Issues WHERE Id = @Id;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", parentIssueId);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return "The selected parent issue was not found.";
+        }
+
+        var pProj = reader.GetInt32(0);
+        var pType = reader.GetString(1);
+        if (pProj != projectId)
+        {
+            return "The parent must belong to the same project as this issue.";
+        }
+
+        if (!string.Equals(pType, expectedParentType, StringComparison.Ordinal))
+        {
+            return typeOrProjectMismatchMessage;
+        }
+
+        return null;
+    }
+
+    private async Task<int> EnsureUserByDisplayNameAsync(SqlConnection connection, SqlTransaction? tx, string displayName)
+    {
+        var name = displayName.Trim();
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var first = parts.FirstOrDefault() ?? "User";
+        var last = parts.Length > 1 ? string.Join(' ', parts.Skip(1)) : "Member";
+
+        const string selectSql = "SELECT TOP 1 Id FROM Users WHERE FirstName = @FirstName AND LastName = @LastName;";
+        await using var selectCommand = tx is null ? new SqlCommand(selectSql, connection) : new SqlCommand(selectSql, connection, tx);
+        selectCommand.Parameters.AddWithValue("@FirstName", first);
+        selectCommand.Parameters.AddWithValue("@LastName", last);
+        var existing = await selectCommand.ExecuteScalarAsync();
+        if (existing is not null && existing != DBNull.Value)
+        {
+            return Convert.ToInt32(existing);
+        }
+
+        var local = $"{new string(first.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray())}.{new string(last.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray())}";
+        if (string.IsNullOrWhiteSpace(local) || local == ".")
+        {
+            local = $"user{Guid.NewGuid():N}";
+        }
+
+        var email = $"{local}@seed.local";
+        var suffix = 2;
+        while (await EmailExistsAsync(connection, tx, email))
+        {
+            email = $"{local}{suffix}@seed.local";
+            suffix++;
+        }
+
+        var actor = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string insertSql = """
+            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            OUTPUT INSERTED.Id
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), SYSUTCDATETIME(), @Actor, @Actor);
+            """;
+
+        await using var insertCommand = tx is null ? new SqlCommand(insertSql, connection) : new SqlCommand(insertSql, connection, tx);
+        insertCommand.Parameters.AddWithValue("@FirstName", first);
+        insertCommand.Parameters.AddWithValue("@LastName", last);
+        insertCommand.Parameters.AddWithValue("@Email", email);
+        insertCommand.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")));
+        insertCommand.Parameters.AddWithValue("@Actor", actor);
+        var newId = Convert.ToInt32(await insertCommand.ExecuteScalarAsync());
+
+        const string selfSql = "UPDATE Users SET CreatedBy = Id, UpdatedBy = Id, UpdatedUtc = SYSUTCDATETIME() WHERE Id = @Id AND CreatedBy IS NULL;";
+        await using var selfCmd = tx is null ? new SqlCommand(selfSql, connection) : new SqlCommand(selfSql, connection, tx);
+        selfCmd.Parameters.AddWithValue("@Id", newId);
+        await selfCmd.ExecuteNonQueryAsync();
+        return newId;
+    }
+
+    private static async Task<bool> EmailExistsAsync(SqlConnection connection, SqlTransaction? tx, string email)
+    {
+        const string sql = "SELECT COUNT(*) FROM Users WHERE Email = @Email;";
+        await using var command = tx is null ? new SqlCommand(sql, connection) : new SqlCommand(sql, connection, tx);
+        command.Parameters.AddWithValue("@Email", email);
+        return Convert.ToInt32(await command.ExecuteScalarAsync()) > 0;
+    }
+}

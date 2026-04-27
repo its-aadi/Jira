@@ -1,0 +1,45 @@
+using WorkOps.Models;
+
+namespace WorkOps.Services;
+
+public interface IWorkOpsRepository
+{
+    Task InitializeAsync();
+    Task<WorkspaceDashboard> GetWorkspaceDashboardAsync(string? search, string? status);
+    Task<IReadOnlyList<ProjectSummary>> GetProjectsListAsync();
+    Task<ProjectBoard?> GetProjectBoardAsync(int projectId, int? filterAssigneeUserId = null);
+    Task<int> CreateProjectAsync(ProjectCreateInput input);
+    Task<ProjectForEdit?> GetProjectForEditAsync(int projectId);
+    Task UpdateProjectAsync(int projectId, ProjectUpdateInput input);
+    Task<IReadOnlyList<IssueSummary>> GetProjectWorkItemsAsync(int projectId, ProjectWorkItemFilter filter);
+    Task CreateUserAsync(UserCreateInput input);
+    Task<bool> ValidateUserCredentialsAsync(string email, string password);
+    /// <summary>Returns the user id for a matching email, or null if not found.</summary>
+    Task<int?> GetUserIdByEmailAsync(string email);
+    Task<string?> GetUserEmailByIdAsync(int userId);
+
+    /// <summary>Display name as stored (FirstName + space + LastName), or null if not found / inactive.</summary>
+    Task<string?> GetUserDisplayNameByEmailAsync(string email);
+
+    /// <summary>Active users whose display name or email contains the query (case-insensitive), ordered by name.</summary>
+    Task<IReadOnlyList<string>> SearchUserDisplayNamesAsync(string? query, int take);
+
+    Task<Guid> CreateUserSessionAsync(int userId, string refreshTokenHash, string? userAgent, string? ip);
+    Task<UserSessionRow?> GetUserSessionAsync(Guid id);
+    Task UpdateSessionLastActivityOnlyAsync(Guid id, DateTime lastActivityUtc);
+    Task UpdateSessionRefreshAndActivityAsync(Guid id, string newRefreshTokenHash, DateTime lastActivityUtc);
+    Task RevokeUserSessionAsync(Guid id);
+
+    Task<IssueDetails?> GetIssueAsync(int issueId);
+    Task<IReadOnlyList<LookupItem>> GetProjectLookupAsync();
+    Task<int> CreateIssueAsync(IssueCreateInput input);
+    Task UpdateIssueStatusAsync(int issueId, string status);
+    Task UpdateIssueAsync(int issueId, IssueEditInput input);
+    Task AddCommentAsync(int issueId, CommentInput input);
+
+    /// <summary>Epics or user stories in a project, for parent linking when creating an issue.</summary>
+    Task<IReadOnlyList<LookupItem>> GetIssuesForParentLinkAsync(int projectId, string requiredParentIssueType);
+
+    /// <summary>Null if the parent id is valid for the new type and project; otherwise an error message for ModelState.</summary>
+    Task<string?> GetParentLinkValidationErrorAsync(int projectId, int? parentIssueId, string newIssueType);
+}

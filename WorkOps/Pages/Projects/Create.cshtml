@@ -1,0 +1,71 @@
+@page
+@model WorkOps.Pages.Projects.CreateModel
+@{
+    ViewData["Title"] = "Create Project";
+}
+
+<section class="create-page">
+    <div class="breadcrumbs-row">
+        <span>Projects</span>
+        <span>/</span>
+        <span>Create project</span>
+    </div>
+
+    <div class="create-layout">
+        <div class="create-form-card">
+            <h1>Create project</h1>
+            <p class="page-muted">Add a project shell with key, owner, and description.</p>
+
+            <form method="post" class="mt-4">
+                <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+
+                <div class="field-grid">
+                    <div class="form-field">
+                        <label asp-for="Input.Key"></label>
+                        <input asp-for="Input.Key" />
+                        <span asp-validation-for="Input.Key" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field WorkOps-user-autocomplete-wrap">
+                        <label asp-for="Input.Lead"></label>
+                        <input asp-for="Input.Lead" class="WorkOps-user-autocomplete" autocomplete="off" data-user-search-endpoint="/api/users/search" />
+                        <span asp-validation-for="Input.Lead" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field full">
+                        <label asp-for="Input.Name"></label>
+                        <input asp-for="Input.Name" />
+                        <span asp-validation-for="Input.Name" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field full">
+                        <label asp-for="Input.Description"></label>
+                        <textarea asp-for="Input.Description"></textarea>
+                        <span asp-validation-for="Input.Description" class="text-danger"></span>
+                    </div>
+                </div>
+
+                <div class="mt-4 d-flex gap-2">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Create project</button>
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Cancel</a>
+                </div>
+            </form>
+        </div>
+
+        <aside class="create-help">
+            <div class="side-section">
+                <label class="side-label">Project key</label>
+                <div class="side-value">Use a short uppercase code, e.g. PLAT, GROW, OPS.</div>
+            </div>
+            <div class="side-section">
+                <label class="side-label">Lead</label>
+                <div class="side-value">This is displayed in project details and dashboard summaries.</div>
+            </div>
+        </aside>
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
+}

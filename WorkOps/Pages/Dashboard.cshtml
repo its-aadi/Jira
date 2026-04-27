@@ -1,0 +1,105 @@
+@page
+@model DashboardModel
+@{
+    ViewData["Title"] = "Workspace";
+    ViewData["LeftNav"] = "kanban";
+}
+
+<section class="board-page dashboard-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Overview</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <h1>Workspace dashboard</h1>
+        </div>
+        <div class="board-header-actions d-flex gap-2 flex-wrap">
+            <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create">Create issue</a>
+            <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Create">Create project</a>
+        </div>
+    </header>
+
+    <form method="get" class="filters-bar dashboard-filters">
+        <div class="search-box">
+            <span class="search-icon">⌕</span>
+            <input asp-for="Search" placeholder="Search issues" />
+        </div>
+
+        <select asp-for="Status" class="dashboard-status-select">
+            <option value="">All statuses</option>
+            @foreach (var s in Model.StatusFilterOptions)
+            {
+                <option value="@s">@Model.FormatStatus(s)</option>
+            }
+        </select>
+
+        <button type="submit" class="WorkOps-button WorkOps-button-primary">Apply</button>
+        @if (!string.IsNullOrWhiteSpace(Model.Search) || !string.IsNullOrWhiteSpace(Model.Status))
+        {
+            <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Clear</a>
+        }
+    </form>
+
+    <div class="dashboard-metrics">
+        <div class="dashboard-metric">
+            <span class="dashboard-metric-label">Total issues</span>
+            <span class="dashboard-metric-value">@Model.Workspace.TotalIssues</span>
+        </div>
+        @foreach (var column in Model.Workspace.Columns)
+        {
+            <div class="dashboard-metric">
+                <span class="dashboard-metric-label">@Model.FormatStatus(column.Status)</span>
+                <span class="dashboard-metric-value">@column.Issues.Count</span>
+            </div>
+        }
+    </div>
+
+    <div class="dashboard-section-title-row d-flex flex-wrap align-items-baseline justify-content-between gap-2">
+        <div class="section-title dashboard-section-title mb-0">Projects</div>
+        <a class="small" asp-page="/Projects/Index">All projects (list view)</a>
+    </div>
+    <ul class="dashboard-project-list">
+        @foreach (var p in Model.Workspace.Projects)
+        {
+            <li>
+                <a asp-page="/Projects/Details" asp-route-id="@p.Id">@p.Key — @p.Name</a>
+                <span class="dashboard-project-counts">Open @p.OpenIssueCount · Done @p.DoneIssueCount</span>
+            </li>
+        }
+    </ul>
+
+    <div class="section-title dashboard-section-title">Issues by status</div>
+    <div class="board-columns dashboard-board-columns">
+        @foreach (var column in Model.Workspace.Columns)
+        {
+            <section class="WorkOps-list">
+                <header class="WorkOps-list-header">
+                    <span>@Model.FormatStatus(column.Status)</span>
+                    <span>@column.Issues.Count</span>
+                </header>
+                <div class="WorkOps-list-body" data-drop-status="@column.Status">
+                    @foreach (var issue in column.Issues)
+                    {
+                        <a class="WorkOps-issue-card" asp-page="/Issues/Details" asp-route-id="@issue.Id">
+                            <p class="WorkOps-issue-title">@issue.Title</p>
+                            <p class="WorkOps-issue-project-key">@issue.ProjectKey</p>
+                            <div class="WorkOps-issue-footer">
+                                <div class="WorkOps-issue-icons">
+                                    <span class="issue-priority @issue.PriorityCssClass">@Model.GetPriorityGlyph(issue)</span>
+                                </div>
+                                <span class="mini-avatar" title="@issue.Assignee">@Model.GetInitials(issue.Assignee)</span>
+                            </div>
+                        </a>
+                    }
+                    @if (column.Issues.Count == 0)
+                    {
+                        <div class="WorkOps-empty">No issues</div>
+                    }
+                </div>
+            </section>
+        }
+    </div>
+</section>

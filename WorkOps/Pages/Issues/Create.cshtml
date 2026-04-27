@@ -1,0 +1,127 @@
+@page
+@model WorkOps.Pages.Issues.CreateModel
+@{
+    ViewData["Title"] = "Create Issue";
+    ViewData["LeftNav"] = "create";
+}
+
+<section class="create-page">
+    <div class="breadcrumbs-row">
+        <span>Projects</span>
+        <span>/</span>
+        <span>Create issue</span>
+    </div>
+
+    <div class="create-layout">
+        <div class="create-form-card">
+            <h1>Create issue</h1>
+            <p class="page-muted">Add a work item with the same structure as the Vue version you pointed me to.</p>
+
+            <form method="post" class="mt-4">
+                <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+
+                <div class="field-grid">
+                    <div class="form-field">
+                        <label asp-for="Input.ProjectId"></label>
+                        <select asp-for="Input.ProjectId" asp-items="Model.ProjectOptions"></select>
+                        <span asp-validation-for="Input.ProjectId" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field">
+                        <label asp-for="Input.IssueType"></label>
+                        <select asp-for="Input.IssueType" id="Input_IssueType" data-epic="Epic" data-story="Story" data-task="Task" data-bug="Bug">
+                            @foreach (var option in Model.IssueTypes)
+                            {
+                                <option value="@option">@option</option>
+                            }
+                        </select>
+                        <span asp-validation-for="Input.IssueType" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field full @(Model.ShowParentLinkField ? "" : "d-none")" id="parent-link-field" data-api-root="@Url.Content("~/api/projects")">
+                        <label for="Input_ParentIssueId" id="parent-link-label">@Model.ParentLinkFieldLabel</label>
+                        <select asp-for="Input.ParentIssueId" asp-items="Model.ParentLinkOptions" id="Input_ParentIssueId"></select>
+                        <p class="page-muted small mb-0" id="parent-link-hint" hidden>Choose an item from the list after changing project or type. Epics are top-level and do not need a link.</p>
+                        <span asp-validation-for="Input.ParentIssueId" class="text-danger d-block"></span>
+                    </div>
+
+                    <div class="form-field full">
+                        <label asp-for="Input.Title"></label>
+                        <input asp-for="Input.Title" />
+                        <span asp-validation-for="Input.Title" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field full">
+                        <label asp-for="Input.Summary"></label>
+                        <input asp-for="Input.Summary" />
+                        <span asp-validation-for="Input.Summary" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field full">
+                        <label asp-for="Input.Description"></label>
+                        <textarea asp-for="Input.Description"></textarea>
+                        <span asp-validation-for="Input.Description" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field">
+                        <label asp-for="Input.Priority"></label>
+                        <select asp-for="Input.Priority">
+                            @foreach (var option in Model.Priorities)
+                            {
+                                <option value="@option">@option</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-field">
+                        <label asp-for="Input.Status"></label>
+                        <select asp-for="Input.Status">
+                            @foreach (var option in Model.Statuses)
+                            {
+                                <option value="@option">@Model.FormatStatus(option)</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-field WorkOps-user-autocomplete-wrap">
+                        <label asp-for="Input.Assignee"></label>
+                        <input asp-for="Input.Assignee" class="WorkOps-user-autocomplete" autocomplete="off" data-user-search-endpoint="/api/users/search" />
+                        <span asp-validation-for="Input.Assignee" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field">
+                        <label>Reporter</label>
+                        <div class="form-readonly-value">@(Model.ReporterDisplay ?? "—")</div>
+                    </div>
+
+                    <div class="form-field">
+                        <label asp-for="Input.StoryPoints"></label>
+                        <input asp-for="Input.StoryPoints" />
+                    </div>
+                </div>
+
+                <div class="mt-4 d-flex gap-2">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Create issue</button>
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Cancel</a>
+                </div>
+            </form>
+        </div>
+
+        <aside class="create-help">
+            <div class="side-section">
+                <label class="side-label">Tips</label>
+                <div class="side-value">Keep the title short and outcome-focused.</div>
+            </div>
+            <div class="side-section">
+                <label class="side-label">Description</label>
+                <div class="side-value">Capture scope, acceptance criteria, and dependencies.</div>
+            </div>
+        </aside>
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
+    <script src="~/js/issue-create-hierarchy.js" asp-append-version="true"></script>
+}

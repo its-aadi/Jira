@@ -1,0 +1,63 @@
+@page
+@model WorkOps.Pages.Projects.IndexModel
+@{
+    ViewData["Title"] = "Projects";
+    ViewData["LeftNav"] = "projectList";
+}
+
+<section class="board-page projects-list-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>All projects</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <h1>All projects</h1>
+            <p class="page-muted">Browse all projects. Open a project by name to see work items. <strong>Edit</strong> updates name, lead, and description (the project key is fixed).</p>
+        </div>
+        <div class="board-header-actions">
+            <a class="WorkOps-button WorkOps-button-primary" asp-page="/Projects/Create">Create project</a>
+        </div>
+    </header>
+
+    @if (Model.Projects.Count == 0)
+    {
+        <p class="page-muted">No projects yet. Create one to get started.</p>
+    }
+    else
+    {
+        <div class="table-responsive WorkOps-table-wrap">
+            <table class="WorkOps-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Key</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">Lead</th>
+                        <th scope="col" class="text-end">Open</th>
+                        <th scope="col" class="text-end">Done</th>
+                        <th scope="col" class="text-end WorkOps-col-actions">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                @foreach (var p in Model.Projects)
+                {
+                    <tr>
+                        <td class="WorkOps-nowrap WorkOps-mono">@p.Key</td>
+                        <td>
+                            <a class="WorkOps-link-strong" asp-page="/Projects/WorkItems" asp-route-id="@p.Id">@p.Name</a>
+                        </td>
+                        <td>@p.Lead</td>
+                        <td class="text-end">@p.OpenIssueCount</td>
+                        <td class="text-end">@p.DoneIssueCount</td>
+                        <td class="text-end WorkOps-nowrap WorkOps-col-actions">
+                            <a class="WorkOps-button WorkOps-button-empty WorkOps-button-xs" asp-page="/Projects/Edit" asp-route-id="@p.Id">Edit</a>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

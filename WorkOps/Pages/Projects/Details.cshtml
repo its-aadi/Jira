@@ -1,0 +1,152 @@
+@page "{id:int}"
+@model WorkOps.Pages.Projects.DetailsModel
+@{
+    ViewData["Title"] = Model.Project?.Name ?? "Project";
+}
+
+@if (Model.Project is null)
+{
+    <section class="project-page">
+        <h1>Project not found</h1>
+    </section>
+}
+else
+{
+    <section class="project-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Projects/Index">Projects</a>
+            <span>/</span>
+            <span>@Model.Project.Name</span>
+            <span>/</span>
+            <span>Overview</span>
+        </div>
+
+        <header class="page-title-row project-overview-title">
+            <div>
+                <h1>@Model.Project.Name</h1>
+                <p class="page-muted">@Model.Project.Description</p>
+            </div>
+            <div class="page-actions">
+                <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Index" asp-route-projectid="@Model.Project.Id">Open board</a>
+            </div>
+        </header>
+        <div class="project-overview-details" role="list">
+            <div class="project-overview-detail" role="listitem">
+                <span class="side-label">Project lead</span>
+                <div class="side-value">@Model.Project.Lead</div>
+            </div>
+            <div class="project-overview-detail" role="listitem">
+                <span class="side-label">Project key</span>
+                <div class="side-value WorkOps-mono">@Model.Project.Key</div>
+            </div>
+            <div class="project-overview-detail" role="listitem">
+                <span class="side-label">Backlog issues</span>
+                <div class="side-value">@Model.Project.Backlog.Count</div>
+            </div>
+            <div class="project-overview-detail project-overview-detail--contributors" role="listitem" aria-label="Project contributors">
+                <span class="side-label">Contributors</span>
+                <div class="side-value project-overview-contributors-value">
+                    @if (Model.Project.Contributors.Count == 0)
+                    {
+                        <p class="page-muted project-contributors-empty mb-0">No one is listed on this project yet.</p>
+                    }
+                    else
+                    {
+                        <div class="project-contributor-scroll">
+                            <ul class="project-contributor-stack list-unstyled mb-0" role="list">
+                                @foreach (var c in Model.Project.Contributors)
+                                {
+                                    <li class="project-contributor-face" role="listitem">
+                                        <span class="mini-avatar project-contributor-initial"
+                                              title="@c.DisplayName"
+                                              aria-label="@c.DisplayName">@Model.GetInitials(c.DisplayName)</span>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <form method="get" class="filters-bar">
+            <div class="search-box">
+                <span class="search-icon">⌕</span>
+                <input asp-for="Search" placeholder="Search issues" />
+            </div>
+            <button type="submit" class="WorkOps-button WorkOps-button-secondary">Search</button>
+
+            <div class="avatar-filter-group">
+                @foreach (var assignee in Model.Assignees)
+                {
+                    <button
+                        type="submit"
+                        name="Assignee"
+                        value="@assignee"
+                        class="avatar-filter @(Model.Assignee == assignee ? "active" : string.Empty)"
+                        title="@assignee">
+                        @Model.GetInitials(assignee)
+                    </button>
+                }
+            </div>
+
+            @if (Model.HasActiveFilters)
+            {
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">Clear all</a>
+            }
+        </form>
+
+        <div class="project-board-grid project-board-wide">
+            <div>
+                <div class="board-columns project-overview-board">
+                    @foreach (var column in Model.FilteredColumns)
+                    {
+                        <section class="WorkOps-list">
+                            <header class="WorkOps-list-header">
+                                <span>@Model.FormatStatus(column.Status)</span>
+                                <span>@column.Issues.Count</span>
+                            </header>
+
+                            <div class="WorkOps-list-body" data-drop-status="@column.Status">
+                                @foreach (var issue in column.Issues)
+                                {
+                                    <a class="WorkOps-issue-card WorkOps-issue-card-draggable"
+                                       draggable="true"
+                                       asp-page="/Issues/Details"
+                                       asp-route-id="@issue.Id"
+                                       data-issue-id="@issue.Id">
+                                        <p class="WorkOps-issue-title">@issue.Title</p>
+                                        <div class="WorkOps-issue-footer">
+                                            <div class="WorkOps-issue-icons">
+                                                <span>◈</span>
+                                                <span class="issue-priority @issue.PriorityCssClass">@Model.GetPriorityGlyph(issue)</span>
+                                            </div>
+                                            <span class="mini-avatar">@Model.GetInitials(issue.Assignee)</span>
+                                        </div>
+                                    </a>
+                                }
+                                @if (column.Issues.Count == 0)
+                                {
+                                    <div class="WorkOps-empty">No issues</div>
+                                }
+                            </div>
+                        </section>
+                    }
+                </div>
+
+                <form method="post" asp-page="/Projects/Details" asp-route-id="@Model.Project.Id" asp-page-handler="MoveIssue" id="board-move-form" class="board-move-form">
+                    <input type="hidden" name="issueId" id="board-move-issue-id" />
+                    <input type="hidden" name="toStatus" id="board-move-to-status" />
+                    <input type="hidden" name="search" value="@Model.Search" />
+                    <input type="hidden" name="assignee" value="@Model.Assignee" />
+                </form>
+            </div>
+        </div>
+    </section>
+}
+
+@section Scripts
+{
+    <script src="~/js/board.js" asp-append-version="true"></script>
+}
