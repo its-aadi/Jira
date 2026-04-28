@@ -128,29 +128,16 @@ a {
 .navbar-left-logo {
   width: 32px;
   height: 32px;
-  position: relative;
   margin-bottom: 18px;
-}
-
-.logo-mark {
-  position: absolute;
+  border-radius: 6px;
+  overflow: hidden;
   display: block;
-  width: 14px;
-  height: 14px;
-  background: var(--text-logo);
-  transform: skew(-20deg);
-  border-radius: 2px;
 }
 
-.logo-mark.top {
-  top: 2px;
-  left: 9px;
-}
-
-.logo-mark.bottom {
-  bottom: 2px;
-  left: 9px;
-  opacity: 0.65;
+.navbar-left-logo-icon {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .navbar-left-item,
@@ -356,11 +343,14 @@ button.navbar-left-item.sidebar-open-toggle {
   width: 40px;
   height: 40px;
   border-radius: 3px;
-  display: grid;
-  place-items: center;
-  font-size: 18px;
-  color: #6554c0;
-  background: #ebecf0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.project-avatar-icon {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .project-name {
@@ -449,12 +439,15 @@ button.navbar-left-item.sidebar-open-toggle {
 .auth-brand {
   width: 40px;
   height: 40px;
-  position: relative;
-  display: inline-block;
+  display: block;
+  border-radius: 8px;
+  overflow: hidden;
 }
 
-.auth-brand .logo-mark {
-  background: white;
+.auth-brand-icon {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .auth-eyebrow {

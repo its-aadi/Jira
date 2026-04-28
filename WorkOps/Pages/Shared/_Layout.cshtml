@@ -67,8 +67,7 @@
     </div>
     <aside class="navbar-left">
         <a class="navbar-left-logo" asp-page="/Dashboard" aria-label="Home">
-            <span class="logo-mark top"></span>
-            <span class="logo-mark bottom"></span>
+            <img src="~/images/workops-icon.svg" alt="WorkOps" class="navbar-left-logo-icon" />
         </a>
 
         <button type="button" class="navbar-left-item sidebar-open-toggle" aria-controls="project-sidebar" aria-expanded="false" aria-label="Open project menu">
@@ -133,7 +132,9 @@
 
     <aside class="project-sidebar" id="project-sidebar">
         <div class="project-summary">
-            <div class="project-avatar">◆</div>
+            <div class="project-avatar">
+                <img src="~/images/workops-icon.svg" alt="WorkOps project icon" class="project-avatar-icon" />
+            </div>
             <div>
                 <div class="project-name">WorkOps</div>
                 <div class="project-kind">Plan, track, and ship work.</div>

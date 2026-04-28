@@ -15,6 +15,7 @@
   }
   var serviceWorkerRegistration = null;
   var notificationPromptShownKey = "workops.notifications.nativePromptShown";
+  var notificationIconUrl = "/images/workops-notification-icon.svg";
 
   function supportsBrowserNotifications() {
     return (
@@ -333,6 +334,8 @@
       body: body,
       tag: "workops-user-" + userId,
       renotify: true,
+      icon: notificationIconUrl,
+      badge: notificationIconUrl,
       data: {
         url: destinationUrl
       }

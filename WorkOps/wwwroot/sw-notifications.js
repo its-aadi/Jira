@@ -22,11 +22,14 @@ self.addEventListener("push", function (event) {
   }
 
   var targetUrl = payload.url || "/";
+  var notificationIconUrl = new URL("/images/workops-notification-icon.svg", self.location.origin).toString();
   event.waitUntil(
     self.registration.showNotification(title, {
       body: body,
       tag: "workops-push-" + (payload.id || "generic"),
       renotify: true,
+      icon: notificationIconUrl,
+      badge: notificationIconUrl,
       data: {
         url: targetUrl
       }
