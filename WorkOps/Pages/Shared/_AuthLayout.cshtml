@@ -57,7 +57,8 @@
                 .concat(collectTexts('.text-danger.field-validation-error'));
 
             validationMessages.forEach(function (msg) {
-                if (msg !== 'Please correct the following errors:') {
+                if (msg !== 'Please correct the following errors:' &&
+                    msg !== 'Please choose "I agree to the workspace terms and product updates." to continue.') {
                     pushToast('error', msg);
                 }
             });

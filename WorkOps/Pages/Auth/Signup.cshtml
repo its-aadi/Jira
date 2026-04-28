@@ -66,7 +66,14 @@
 
             <label class="auth-checkbox auth-checkbox-block">
                 <input asp-for="Input.AcceptTerms" />
-                <span>I agree to the workspace terms and product updates.</span>
+                <span>
+                    I agree to the
+                    <a href="#termsModal"
+                       class="auth-inline-link"
+                       data-bs-toggle="modal"
+                       data-bs-target="#termsModal">workspace terms</a>
+                    and product updates.
+                </span>
             </label>
             <span asp-validation-for="Input.AcceptTerms" class="text-danger"></span>
 
@@ -80,6 +87,93 @@
     </div>
 </section>
 
+<div class="modal fade auth-terms-modal" id="termsModal" tabindex="-1" aria-labelledby="termsModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-dialog-scrollable modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header auth-terms-modal-header">
+                <h5 class="modal-title" id="termsModalLabel">Workspace terms</h5>
+            </div>
+            <div class="modal-body auth-terms-modal-body">
+                <p class="mb-2"><strong>By creating an account, you agree to:</strong></p>
+                <ul class="mb-3 auth-terms-list">
+                    <li>Use WorkOps only for authorized project and collaboration activities.</li>
+                    <li>Keep account credentials confidential and secure.</li>
+                    <li>Avoid misuse, disruption, or unauthorized access attempts.</li>
+                    <li>Follow workspace policies and applicable compliance requirements.</li>
+                </ul>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="termsModalAgree" />
+                    <label class="form-check-label" for="termsModalAgree">
+                        I have read and agree to the workspace terms.
+                    </label>
+                </div>
+                <div id="termsModalValidation" class="text-danger small mt-2" hidden>
+                    Please check the agreement box to proceed.
+                </div>
+            </div>
+            <div class="modal-footer auth-terms-modal-footer">
+                <button type="button" class="WorkOps-button WorkOps-button-empty" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="WorkOps-button WorkOps-button-primary" id="termsModalProceed">Proceed</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
+    <script>
+        (function () {
+            var acceptTerms = document.getElementById('Input_AcceptTerms');
+            var modalAgree = document.getElementById('termsModalAgree');
+            var modalValidation = document.getElementById('termsModalValidation');
+            var proceed = document.getElementById('termsModalProceed');
+            var modalElement = document.getElementById('termsModal');
+            var form = document.querySelector('.auth-form');
+            if (!acceptTerms || !modalAgree || !proceed || !modalElement || !window.bootstrap) {
+                return;
+            }
+
+            var modal = bootstrap.Modal.getOrCreateInstance(modalElement);
+
+            modalAgree.addEventListener('change', function () {
+                if (modalAgree.checked && modalValidation) {
+                    modalValidation.hidden = true;
+                }
+            });
+
+            modalElement.addEventListener('show.bs.modal', function () {
+                modalAgree.checked = false;
+                if (modalValidation) {
+                    modalValidation.hidden = true;
+                }
+            });
+
+            proceed.addEventListener('click', function () {
+                if (!modalAgree.checked) {
+                    if (modalValidation) {
+                        modalValidation.hidden = false;
+                    }
+                    return;
+                }
+
+                acceptTerms.checked = true;
+                acceptTerms.dispatchEvent(new Event('change', { bubbles: true }));
+                modal.hide();
+            });
+
+            if (form) {
+                form.addEventListener('submit', function (event) {
+                    if (acceptTerms.checked) {
+                        return;
+                    }
+
+                    event.preventDefault();
+                    modal.show();
+                    if (modalValidation) {
+                        modalValidation.hidden = false;
+                    }
+                });
+            }
+        })();
+    </script>
 }

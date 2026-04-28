@@ -1,0 +1,126 @@
+@page "/help"
+@model WorkOps.Pages.HelpModel
+@{
+    ViewData["Title"] = "Help";
+}
+
+<section class="board-page help-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Help</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <h1>Help</h1>
+            <p class="page-muted">Search workflows and step-by-step guides for common actions in WorkOps.</p>
+        </div>
+    </header>
+
+    <div class="filters-bar mt-3">
+        <label class="search-box" for="helpSearchInput">
+            <span class="search-icon">⌕</span>
+            <input id="helpSearchInput" type="search" placeholder="Search help topics (issue, project, export, notification...)" />
+        </label>
+        <span class="page-muted mb-0">Tip: try keywords like <strong>comment</strong>, <strong>export</strong>, or <strong>notification</strong>.</span>
+    </div>
+
+    <div id="helpNoResults" class="WorkOps-empty mt-3" hidden>
+        No matching help topics found. Try a different keyword.
+    </div>
+
+    <div id="helpTopics" class="help-topics-grid mt-3">
+        <article class="create-form-card help-topic-card" data-help-search="create issue bug task story epic title summary description assignee reporter story points parent link mentions">
+            <h2 class="issue-form-title">Create an issue</h2>
+            <ol class="help-steps">
+                <li>Open <strong>Create issue</strong> from the left navigation.</li>
+                <li>Select project, issue type, and fill in title, summary, and description.</li>
+                <li>Set priority, status, assignee, and reporter.</li>
+                <li>Use <strong>Link to parent</strong> for Story (Epic parent) or Task/Bug (Story parent).</li>
+                <li>Click <strong>Create issue</strong> to save.</li>
+            </ol>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-help-search="edit issue update fields status priority assignee reporter description mentions comments">
+            <h2 class="issue-form-title">Edit issue details and comments</h2>
+            <ol class="help-steps">
+                <li>Open an issue from Dashboard or Project Work Items list.</li>
+                <li>Update editable fields in <strong>Edit details</strong>.</li>
+                <li>Click <strong>Save changes</strong> to persist updates.</li>
+                <li>Use the comments section to post updates and mention teammates with <strong>@@</strong>.</li>
+            </ol>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-help-search="projects list view create project edit project lead description key work items filter search status type priority assignee">
+            <h2 class="issue-form-title">Work with projects and list view</h2>
+            <ol class="help-steps">
+                <li>Open <strong>List view</strong> from the left sidebar.</li>
+                <li>Select a project name to open <strong>Work Items</strong>.</li>
+                <li>Use filters for search, status, issue type, priority, and assignee.</li>
+                <li>Use <strong>Edit</strong> in project list to update name, description, and lead.</li>
+            </ol>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-help-search="notifications mention unread badge mark all as read bell realtime push alert browser">
+            <h2 class="issue-form-title">Notifications and mentions</h2>
+            <ol class="help-steps">
+                <li>Click the bell icon to open <strong>Notifications</strong>.</li>
+                <li>Unread count appears on the bell badge in the left nav.</li>
+                <li>Use <strong>Mark all as read</strong> to clear unread items.</li>
+                <li>Enable browser notification permission to receive mention alerts.</li>
+            </ol>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-help-search="export excel xlsx project work items download report">
+            <h2 class="issue-form-title">Export work items to Excel</h2>
+            <ol class="help-steps">
+                <li>Go to a project’s <strong>Work Items</strong> page.</li>
+                <li>Apply filters if you want a focused export.</li>
+                <li>Click <strong>Export to Excel</strong> in the page actions.</li>
+                <li>Downloaded file includes current filtered results.</li>
+            </ol>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-help-search="account profile login signup logout session remember me password help legal">
+            <h2 class="issue-form-title">Account, login, and profile</h2>
+            <ol class="help-steps">
+                <li>Use <strong>Sign up</strong> to create a new account.</li>
+                <li>Use <strong>Log in</strong> with email and password.</li>
+                <li>Open avatar menu in the left nav for <strong>Profile</strong> and <strong>Log out</strong>.</li>
+                <li>Use this Help page anytime from the <strong>?</strong> icon.</li>
+            </ol>
+        </article>
+    </div>
+</section>
+
+@section Scripts {
+    <script>
+        (function () {
+            var input = document.getElementById('helpSearchInput');
+            var topicsWrap = document.getElementById('helpTopics');
+            var noResults = document.getElementById('helpNoResults');
+            if (!input || !topicsWrap || !noResults) return;
+
+            var cards = Array.prototype.slice.call(topicsWrap.querySelectorAll('.help-topic-card'));
+            var normalize = function (value) { return (value || '').toLowerCase().trim(); };
+
+            var applyFilter = function () {
+                var q = normalize(input.value);
+                var visible = 0;
+
+                cards.forEach(function (card) {
+                    var searchable = normalize(card.getAttribute('data-help-search') + ' ' + card.textContent);
+                    var match = !q || searchable.indexOf(q) !== -1;
+                    card.hidden = !match;
+                    if (match) visible += 1;
+                });
+
+                noResults.hidden = visible > 0;
+            };
+
+            input.addEventListener('input', applyFilter);
+            applyFilter();
+        })();
+    </script>
+}

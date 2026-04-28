@@ -1,0 +1,145 @@
+@page "/privacy-policies"
+@model WorkOps.Pages.PrivacyPoliciesModel
+@{
+    ViewData["Title"] = "Privacy Policies";
+}
+
+<section class="board-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Privacy policies</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <h1>Privacy policies</h1>
+            <p class="page-muted">How WorkOps collects, uses, and protects account and activity data.</p>
+        </div>
+    </header>
+
+    <div class="filters-bar mt-3">
+        <label class="search-box" for="policySearchInput">
+            <span class="search-icon">⌕</span>
+            <input id="policySearchInput" type="search" placeholder="Search policy topics (security, cookies, retention...)" />
+        </label>
+    </div>
+
+    <div id="policyNoResults" class="WorkOps-empty mt-3" hidden>
+        No matching policy section found. Try another keyword.
+    </div>
+
+    <div id="policyTopics" class="help-topics-grid mt-3">
+        <article class="create-form-card help-topic-card" data-policy-search="data store account profile email session project issue comments mentions notifications audit">
+            <h2 class="issue-form-title">Data we store</h2>
+            <ul class="mt-3 mb-0">
+                <li>Account profile details (name, email) and authentication session data.</li>
+                <li>Project and issue content entered in the application.</li>
+                <li>Comments, mentions, notifications, and audit trail metadata.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="usage collaboration issue tracking notifications security reliability support">
+            <h2 class="issue-form-title">How data is used</h2>
+            <ul class="mt-3 mb-0">
+                <li>To provide issue tracking, collaboration, and notification features.</li>
+                <li>To secure sessions, verify identity, and investigate activity when needed.</li>
+                <li>To improve product reliability and operational support.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="notifications consent browser permission push subscription revoke">
+            <h2 class="issue-form-title">Notifications and consent</h2>
+            <ul class="mt-3 mb-0">
+                <li>Browser notification permission is requested by the browser and can be changed in settings.</li>
+                <li>Push subscription data is stored only to deliver notifications to your device.</li>
+                <li>You can revoke browser notification permission at any time.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="retention logs diagnostics records cleanup history">
+            <h2 class="issue-form-title">Data retention</h2>
+            <ul class="mt-3 mb-0">
+                <li>Workspace records are retained for collaboration, reporting, and audit history.</li>
+                <li>Session and security metadata are retained only as long as required for account safety.</li>
+                <li>Temporary diagnostics and operational logs are periodically rotated and cleaned up.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="security tokens authentication authorization access control audit events">
+            <h2 class="issue-form-title">Security practices</h2>
+            <ul class="mt-3 mb-0">
+                <li>Authentication uses signed tokens and server-side session checks.</li>
+                <li>Access to workspace pages and APIs requires authenticated identity.</li>
+                <li>Audit events are recorded for key operations to support investigation and traceability.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="user rights controls profile update permissions browser settings">
+            <h2 class="issue-form-title">User rights and controls</h2>
+            <ul class="mt-3 mb-0">
+                <li>You can update profile information from account settings.</li>
+                <li>You can sign out and revoke active session activity by logging out.</li>
+                <li>You can manage browser notification permissions directly in your browser settings.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="cookies local storage preferences session auth">
+            <h2 class="issue-form-title">Cookies and local storage</h2>
+            <ul class="mt-3 mb-0">
+                <li>Authentication and session continuity rely on secure cookies.</li>
+                <li>Local storage may be used for non-sensitive UI preferences (for example, prompt state).</li>
+                <li>Disabling required cookies may impact sign-in and protected features.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="third party services cdn push providers external libraries">
+            <h2 class="issue-form-title">Third-party services</h2>
+            <ul class="mt-3 mb-0">
+                <li>Some front-end libraries are loaded from trusted CDNs for UI behavior and notifications.</li>
+                <li>External browser push providers process delivery metadata required by the Push API.</li>
+                <li>No payment or advertising trackers are included by default in this workspace setup.</li>
+            </ul>
+        </article>
+
+        <article class="create-form-card help-topic-card" data-policy-search="updates contact release notes privacy concerns admin owner">
+            <h2 class="issue-form-title">Policy updates and contact</h2>
+            <ul class="mt-3 mb-0">
+                <li>Privacy policy sections may be updated as product capabilities evolve.</li>
+                <li>Material changes should be communicated through release notes or in-app notices.</li>
+                <li>For privacy concerns, contact your workspace administrator or product owner.</li>
+            </ul>
+        </article>
+    </div>
+</section>
+
+@section Scripts {
+    <script>
+        (function () {
+            var input = document.getElementById('policySearchInput');
+            var topicsWrap = document.getElementById('policyTopics');
+            var noResults = document.getElementById('policyNoResults');
+            if (!input || !topicsWrap || !noResults) return;
+
+            var cards = Array.prototype.slice.call(topicsWrap.querySelectorAll('.help-topic-card'));
+            var normalize = function (value) { return (value || '').toLowerCase().trim(); };
+
+            var applyFilter = function () {
+                var q = normalize(input.value);
+                var visible = 0;
+
+                cards.forEach(function (card) {
+                    var searchable = normalize(card.getAttribute('data-policy-search') + ' ' + card.textContent);
+                    var match = !q || searchable.indexOf(q) !== -1;
+                    card.hidden = !match;
+                    if (match) visible += 1;
+                });
+
+                noResults.hidden = visible > 0;
+            };
+
+            input.addEventListener('input', applyFilter);
+            applyFilter();
+        })();
+    </script>
+}

@@ -24,6 +24,8 @@
     }
 
     bool isNavKanban, isNavProjectList, isNavCreateIssue;
+    var isNavHelp = routePage.Contains("Help", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(pathNoQuery, "/Help", StringComparison.OrdinalIgnoreCase);
     if (leftNav is not null)
     {
         isNavKanban = leftNav == "kanban";
@@ -112,7 +114,7 @@
                         <a class="dropdown-item small rounded" asp-page="/Account/Profile">Profile</a>
                     </li>
                     <li>
-                        <a class="dropdown-item small rounded" asp-page="/Privacy">Help &amp; legal</a>
+                        <a class="dropdown-item small rounded" asp-page="/PrivacyPolicies">Privacy policies</a>
                     </li>
                     <li><hr class="dropdown-divider my-1" /></li>
                     <li>
@@ -125,7 +127,9 @@
         {
             <a class="navbar-left-avatar" asp-page="/Auth/Login" title="Sign in">?</a>
         }
-        <div class="navbar-left-item small">?</div>
+        <a class="navbar-left-item small@(isNavHelp ? " active" : string.Empty)"
+           asp-page="/Help"
+           aria-label="Open help and legal information">?</a>
     </aside>
 
     <div class="sidebar-backdrop" aria-hidden="true"></div>

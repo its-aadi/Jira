@@ -79,7 +79,7 @@ public class SignupModel : PageModel
         [Display(Name = "Confirm password")]
         public string ConfirmPassword { get; set; } = string.Empty;
 
-        [Range(typeof(bool), "true", "true", ErrorMessage = "You must accept the terms to continue.")]
+        [Range(typeof(bool), "true", "true", ErrorMessage = "Please choose \"I agree to the workspace terms and product updates.\" to continue.")]
         public bool AcceptTerms { get; set; }
     }
 }
