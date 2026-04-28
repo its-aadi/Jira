@@ -60,7 +60,11 @@
 
                     <div class="form-field full">
                         <label asp-for="Input.Description"></label>
-                        <textarea asp-for="Input.Description"></textarea>
+                        <input type="hidden" asp-for="Input.MentionedUserIdsCsv" />
+                        <textarea asp-for="Input.Description"
+                                  class="WorkOps-mentions-autocomplete"
+                                  data-mention-search-endpoint="/api/users/mention-search"
+                                  data-mentions-hidden-id="Input_MentionedUserIdsCsv"></textarea>
                         <span asp-validation-for="Input.Description" class="text-danger"></span>
                     </div>
 
@@ -124,5 +128,6 @@
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
     <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
+    <script src="~/js/mentions-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/issue-create-hierarchy.js" asp-append-version="true"></script>
 }

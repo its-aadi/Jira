@@ -1,0 +1,63 @@
+@page
+@model WorkOps.Pages.Notifications.IndexModel
+@{
+    ViewData["Title"] = "Notifications";
+}
+
+<section class="board-page notifications-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Notifications</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <h1>Notifications</h1>
+            <p class="page-muted">See mentions and recent activity directed to you.</p>
+        </div>
+        @if (Model.Notifications.Any(n => !n.IsRead))
+        {
+            <form method="post" asp-page-handler="MarkAllRead">
+                <button type="submit" class="WorkOps-button WorkOps-button-secondary">Mark all as read</button>
+            </form>
+        }
+    </header>
+
+    @if (Model.Notifications.Count == 0)
+    {
+        <div class="WorkOps-empty mt-3">No notifications yet.</div>
+    }
+    else
+    {
+        <div class="notifications-list mt-3">
+            @foreach (var n in Model.Notifications)
+            {
+                <form method="post" asp-page-handler="Open" class="notifications-item-form">
+                    <input type="hidden" name="notificationId" value="@n.Id" />
+                    <input type="hidden" name="url" value="@n.Url" />
+                    <button type="submit" class="notifications-item @(n.IsRead ? "is-read" : "is-unread")">
+                        <div class="notifications-item-top">
+                            <span class="notifications-item-title">@n.Title</span>
+                            <span class="notifications-item-time">@n.CreatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</span>
+                        </div>
+                        <div class="notifications-item-body">@n.Body</div>
+                        @if (!string.IsNullOrWhiteSpace(n.IssueKey) || !string.IsNullOrWhiteSpace(n.ProjectKey))
+                        {
+                            <div class="notifications-item-tags">
+                                @if (!string.IsNullOrWhiteSpace(n.IssueKey))
+                                {
+                                    <span class="notifications-item-tag">#@n.IssueKey</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(n.ProjectKey))
+                                {
+                                    <span class="notifications-item-tag">#@n.ProjectKey</span>
+                                }
+                            </div>
+                        }
+                    </button>
+                </form>
+            }
+        </div>
+    }
+</section>

@@ -111,6 +111,13 @@ public class CreateModel : PageModel
         await LoadParentLinkOptionsAsync();
         await SetReporterDisplayAsync();
 
+        if ((Input.Description?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Input.MentionedUserIdsCsv))
+        {
+            ModelState.AddModelError(
+                $"{nameof(Input)}.{nameof(Input.Description)}",
+                "Select a user from suggestions after typing @ to create a mention.");
+        }
+
         if (!ModelState.IsValid)
         {
             return Page();

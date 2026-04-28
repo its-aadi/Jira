@@ -1,4 +1,6 @@
 using System.Text;
+using System.Security.Claims;
+using WorkOps.Hubs;
 using WorkOps.Middleware;
 using WorkOps.Models;
 using WorkOps.Options;
@@ -14,6 +16,8 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddSingleton<IWorkOpsRepository, SqlWorkOpsRepository>();
+builder.Services.AddSingleton<Microsoft.AspNetCore.SignalR.IUserIdProvider, NameIdentifierUserIdProvider>();
+builder.Services.AddSignalR();
 
 var signingKey = builder.Configuration["Jwt:SigningKey"];
 if (string.IsNullOrEmpty(signingKey) || Encoding.UTF8.GetByteCount(signingKey) < 32)
@@ -120,6 +124,11 @@ app.MapGet("/api/users/search", async (string? q, IWorkOpsRepository repository)
     Results.Json(await repository.SearchUserDisplayNamesAsync(q, 20)))
     .RequireAuthorization();
 
+app.MapGet("/api/users/mention-search", async (string? q, IWorkOpsRepository repository) =>
+    Results.Json((await repository.SearchUsersForMentionsAsync(q, 20))
+        .Select(x => new { id = x.Id, label = x.Label })))
+    .RequireAuthorization();
+
 app.MapGet("/api/projects/{projectId:int}/link-options", async (int projectId, string kind, IWorkOpsRepository repository) =>
     {
         var parentType = string.Equals(kind, "epic", StringComparison.OrdinalIgnoreCase)
@@ -127,6 +136,60 @@ app.MapGet("/api/projects/{projectId:int}/link-options", async (int projectId, s
             : IssueTypeExtensions.Story;
         var list = await repository.GetIssuesForParentLinkAsync(projectId, parentType);
         return Results.Json(list.Select(x => new { x.Id, x.Label }).ToList());
+    })
+    .RequireAuthorization();
+
+app.MapGet("/api/notifications/push/public-key", (IConfiguration configuration) =>
+    {
+        var publicKey = configuration["WebPush:PublicKey"];
+        if (string.IsNullOrWhiteSpace(publicKey))
+        {
+            return Results.NotFound(new { message = "Web push public key is not configured." });
+        }
+
+        return Results.Ok(new { publicKey });
+    })
+    .RequireAuthorization();
+
+app.MapPost("/api/notifications/push/subscribe", async (
+        PushSubscriptionRequest request,
+        HttpContext http,
+        IWorkOpsRepository repository) =>
+    {
+        if (!TryGetCurrentUserId(http.User, out var userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Endpoint) ||
+            string.IsNullOrWhiteSpace(request.Keys.P256dh) ||
+            string.IsNullOrWhiteSpace(request.Keys.Auth))
+        {
+            return Results.BadRequest(new { message = "Invalid push subscription payload." });
+        }
+
+        await repository.UpsertPushSubscriptionAsync(userId, request.Endpoint, request.Keys.P256dh, request.Keys.Auth);
+        return Results.Ok(new { ok = true });
+    })
+    .RequireAuthorization();
+
+app.MapDelete("/api/notifications/push/unsubscribe", async (
+        string endpoint,
+        HttpContext http,
+        IWorkOpsRepository repository) =>
+    {
+        if (!TryGetCurrentUserId(http.User, out var userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return Results.BadRequest(new { message = "Endpoint is required." });
+        }
+
+        await repository.RemovePushSubscriptionAsync(userId, endpoint);
+        return Results.Ok(new { ok = true });
     })
     .RequireAuthorization();
 
@@ -139,5 +202,21 @@ app.MapGet("/", (HttpContext http) =>
 app.MapStaticAssets().AllowAnonymous();
 app.MapRazorPages()
     .WithStaticAssets();
+app.MapHub<NotificationsHub>("/hubs/notifications");
 
 app.Run();
+
+static bool TryGetCurrentUserId(ClaimsPrincipal user, out int userId)
+{
+    var raw = user.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (int.TryParse(raw, out userId) && userId > 0)
+    {
+        return true;
+    }
+
+    userId = 0;
+    return false;
+}
+
+public sealed record PushSubscriptionRequest(string Endpoint, PushSubscriptionKeys Keys);
+public sealed record PushSubscriptionKeys(string P256dh, string Auth);

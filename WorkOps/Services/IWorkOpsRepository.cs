@@ -23,6 +23,7 @@ public interface IWorkOpsRepository
 
     /// <summary>Active users whose display name or email contains the query (case-insensitive), ordered by name.</summary>
     Task<IReadOnlyList<string>> SearchUserDisplayNamesAsync(string? query, int take);
+    Task<IReadOnlyList<LookupItem>> SearchUsersForMentionsAsync(string? query, int take);
 
     Task<Guid> CreateUserSessionAsync(int userId, string refreshTokenHash, string? userAgent, string? ip);
     Task<UserSessionRow?> GetUserSessionAsync(Guid id);
@@ -36,6 +37,13 @@ public interface IWorkOpsRepository
     Task UpdateIssueStatusAsync(int issueId, string status);
     Task UpdateIssueAsync(int issueId, IssueEditInput input);
     Task AddCommentAsync(int issueId, CommentInput input);
+    Task<int> GetUnreadNotificationCountAsync(int userId);
+    Task<IReadOnlyList<UserNotification>> GetNotificationsAsync(int userId, int take);
+    Task MarkAllNotificationsReadAsync(int userId);
+    Task MarkNotificationReadAsync(int userId, int notificationId);
+    Task UpsertPushSubscriptionAsync(int userId, string endpoint, string p256dh, string auth);
+    Task RemovePushSubscriptionAsync(int userId, string endpoint);
+    Task<IReadOnlyList<PushSubscriptionRecord>> GetPushSubscriptionsAsync(int userId);
 
     /// <summary>Epics or user stories in a project, for parent linking when creating an issue.</summary>
     Task<IReadOnlyList<LookupItem>> GetIssuesForParentLinkAsync(int projectId, string requiredParentIssueType);

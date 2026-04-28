@@ -66,7 +66,11 @@ else
                             </div>
                             <div class="form-field full">
                                 <label asp-for="Edit.Description"></label>
-                                <textarea asp-for="Edit.Description"></textarea>
+                                <input type="hidden" asp-for="Edit.MentionedUserIdsCsv" />
+                                <textarea asp-for="Edit.Description"
+                                          class="WorkOps-mentions-autocomplete"
+                                          data-mention-search-endpoint="/api/users/mention-search"
+                                          data-mentions-hidden-id="Edit_MentionedUserIdsCsv"></textarea>
                                 <span asp-validation-for="Edit.Description" class="text-danger"></span>
                             </div>
                             <div class="form-field">
@@ -119,7 +123,11 @@ else
                     </div>
                     <div class="form-field mt-3">
                         <label asp-for="Comment.Body"></label>
-                        <textarea asp-for="Comment.Body"></textarea>
+                        <input type="hidden" asp-for="Comment.MentionedUserIdsCsv" />
+                        <textarea asp-for="Comment.Body"
+                                  class="WorkOps-mentions-autocomplete"
+                                  data-mention-search-endpoint="/api/users/mention-search"
+                                  data-mentions-hidden-id="Comment_MentionedUserIdsCsv"></textarea>
                         <span asp-validation-for="Comment.Body" class="text-danger"></span>
                     </div>
                     <button type="submit" class="WorkOps-button WorkOps-button-primary mt-3">Add comment</button>
@@ -192,4 +200,5 @@ else
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
     <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
+    <script src="~/js/mentions-autocomplete.js" asp-append-version="true"></script>
 }

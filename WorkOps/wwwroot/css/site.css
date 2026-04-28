@@ -63,6 +63,46 @@ body.WorkOps-body {
   color: var(--text-darkest);
 }
 
+.global-page-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.global-page-loader.is-active {
+  display: flex;
+}
+
+/* HTML: <div class="loader"></div> */
+.loader {
+  width: fit-content;
+  font-weight: bold;
+  font-family: monospace;
+  white-space: pre;
+  font-size: 30px;
+  line-height: 1.2em;
+  height: 1.2em;
+  overflow: hidden;
+  color: var(--text-link);
+}
+
+.loader:before {
+  content: "Loading...\A⌰oading...\A⌰⍜ading...\A⌰⍜⏃ding...\A⌰⍜⏃⎅ing...\A⌰⍜⏃⎅⟟ng...\A⌰⍜⏃⎅⟟⋏g...\A⌰⍜⏃⎅⟟⋏☌...\A⌰⍜⏃⎅⟟⋏☌⟒..\A⌰⍜⏃⎅⟟⋏☌⟒⏁.\A⌰⍜⏃⎅⟟⋏☌⟒⏁⋔";
+  white-space: pre;
+  display: inline-block;
+  animation: l39 1s infinite steps(11) alternate;
+}
+
+@keyframes l39 {
+  100% {
+    transform: translateY(-100%);
+  }
+}
+
 body.auth-body {
   background:
     radial-gradient(circle at top left, rgba(76, 154, 255, 0.16), transparent 34%),
@@ -179,6 +219,103 @@ button.navbar-left-avatar.dropdown-toggle::after {
 
 .navbar-left-item.small {
   font-size: 16px;
+}
+
+.navbar-left-notification {
+  position: relative;
+}
+
+.navbar-left-notification-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #de350b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.notifications-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notifications-item-form {
+  margin: 0;
+}
+
+.notifications-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border-lightest);
+  border-radius: 6px;
+  background: #fff;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+
+.notifications-item-link {
+  display: block;
+  color: inherit;
+}
+
+.notifications-item:hover {
+  border-color: #4c9aff;
+  background: #f4f9ff;
+}
+
+.notifications-item.is-unread {
+  border-left: 4px solid #0052cc;
+  background: #f7fbff;
+}
+
+.notifications-item.is-read {
+  opacity: .9;
+}
+
+.notifications-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.notifications-item-title {
+  font-weight: 600;
+  color: var(--text-darkest);
+}
+
+.notifications-item-time {
+  color: var(--text-subtlest);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.notifications-item-body {
+  margin-top: 6px;
+  color: var(--text-dark);
+  line-height: 1.35;
+}
+
+.notifications-item-tags {
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.notifications-item-tag {
+  color: var(--text-link);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 button.navbar-left-item.sidebar-open-toggle {
@@ -1531,6 +1668,22 @@ textarea.input-validation-error {
 .WorkOps-user-autocomplete-list li:hover,
 .WorkOps-user-autocomplete-list li.WorkOps-user-autocomplete-item-active {
   background: var(--bg-light-primary);
+}
+
+.WorkOps-mentions-autocomplete-list {
+  right: auto;
+  width: auto;
+  min-width: 160px;
+  max-width: 260px;
+  max-height: 160px;
+  margin-top: 0;
+  padding: 2px 0;
+}
+
+.WorkOps-mentions-autocomplete-list li {
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  line-height: 1.25;
 }
 
 .form-readonly-value {

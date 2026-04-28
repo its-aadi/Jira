@@ -1,6 +1,7 @@
 @using System.Security.Claims
 @using System.Text.Json
 @using WorkOps.Services
+@inject IWorkOpsRepository Repository
 @{
     // Pages set ViewData["LeftNav"] = kanban | projectList | create so the layout does not depend on route quirks.
     var leftNav = ViewData["LeftNav"] as string;
@@ -42,6 +43,12 @@
     var toastSuccess = TempData[UiToastExtensions.SuccessKey] as string;
     var toastError = TempData[UiToastExtensions.ErrorKey] as string;
     var toastInfo = TempData[UiToastExtensions.InfoKey] as string;
+    var currentUserIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    var unreadNotificationCount = 0;
+    if (int.TryParse(currentUserIdClaim, out var currentUserId) && currentUserId > 0)
+    {
+        unreadNotificationCount = await Repository.GetUnreadNotificationCountAsync(currentUserId);
+    }
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -55,6 +62,9 @@
     <link rel="stylesheet" href="~/WorkOps.styles.css" asp-append-version="true" />
 </head>
 <body class="WorkOps-body">
+    <div id="globalPageLoader" class="global-page-loader" aria-hidden="true">
+        <div class="loader" role="status" aria-live="polite" aria-label="Loading content"></div>
+    </div>
     <aside class="navbar-left">
         <a class="navbar-left-logo" asp-page="/Dashboard" aria-label="Home">
             <span class="logo-mark top"></span>
@@ -72,6 +82,18 @@
         {
             var email = User.FindFirst(ClaimTypes.Email)?.Value;
             var initial = !string.IsNullOrEmpty(email) ? char.ToUpperInvariant(email![0]).ToString() : "?";
+            <a class="navbar-left-item navbar-left-notification @(unreadNotificationCount > 0 ? "has-unread" : string.Empty)"
+               id="realtimeNotificationsBell"
+               data-user-id="@currentUserIdClaim"
+               data-initial-unread="@unreadNotificationCount"
+               asp-page="/Notifications/Index"
+               title="Notifications">
+                🔔
+                @if (unreadNotificationCount > 0)
+                {
+                    <span class="navbar-left-notification-badge">@Math.Min(unreadNotificationCount, 99)</span>
+                }
+            </a>
             <div class="dropend navbar-left-user" role="group">
                 <button type="button"
                         class="navbar-left-avatar dropdown-toggle"
@@ -131,8 +153,10 @@
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
+    <script src="~/js/realtime-notifications.js" asp-append-version="true"></script>
     <script>
         (function () {
             var iv = setInterval(function () { sessionPing(); }, 4 * 60 * 1000);

@@ -122,6 +122,9 @@ public sealed class IssueCreateInput
     [Required]
     public string Description { get; set; } = string.Empty;
 
+    /// <summary>Comma-separated mentioned user ids captured by the mentions editor.</summary>
+    public string? MentionedUserIdsCsv { get; set; }
+
     [Required]
     [Display(Name = "Issue type")]
     public string IssueType { get; set; } = IssueTypeExtensions.Bug;
@@ -232,6 +235,9 @@ public sealed class IssueEditInput
     [Required]
     public string Description { get; set; } = string.Empty;
 
+    /// <summary>Comma-separated mentioned user ids captured by the mentions editor.</summary>
+    public string? MentionedUserIdsCsv { get; set; }
+
     [Required]
     [Display(Name = "Issue type")]
     public string IssueType { get; set; } = IssueTypeExtensions.Bug;
@@ -261,12 +267,36 @@ public sealed class CommentInput
 
     [Required]
     public string Body { get; set; } = string.Empty;
+
+    /// <summary>Comma-separated mentioned user ids captured by the mentions editor.</summary>
+    public string? MentionedUserIdsCsv { get; set; }
 }
 
 public sealed class LookupItem
 {
     public int Id { get; init; }
     public string Label { get; init; } = string.Empty;
+}
+
+public sealed class UserNotification
+{
+    public int Id { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public string Body { get; init; } = string.Empty;
+    public string Url { get; init; } = string.Empty;
+    public string? IssueKey { get; init; }
+    public string? ProjectKey { get; init; }
+    public bool IsRead { get; init; }
+    public DateTime CreatedUtc { get; init; }
+}
+
+public sealed class PushSubscriptionRecord
+{
+    public int Id { get; init; }
+    public int UserId { get; init; }
+    public string Endpoint { get; init; } = string.Empty;
+    public string P256dh { get; init; } = string.Empty;
+    public string Auth { get; init; } = string.Empty;
 }
 
 public static class IssueStatusExtensions

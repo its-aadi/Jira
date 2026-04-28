@@ -65,6 +65,13 @@ public class DetailsModel : PageModel
         ModelState.ClearValidationState($"{nameof(Comment)}.{nameof(Comment.Author)}");
         TryValidateModel(Comment, nameof(Comment));
 
+        if ((Comment.Body?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Comment.MentionedUserIdsCsv))
+        {
+            ModelState.AddModelError(
+                $"{nameof(Comment)}.{nameof(Comment.Body)}",
+                "Select a user from suggestions after typing @ to create a mention.");
+        }
+
         if (!ModelState.IsValid)
         {
             return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: false);
@@ -119,6 +126,13 @@ public class DetailsModel : PageModel
         if (!IssueStatusExtensions.AllTokens.Contains(Edit.Status, StringComparer.Ordinal))
         {
             ModelState.AddModelError($"{nameof(Edit)}.{nameof(Edit.Status)}", "Invalid status.");
+        }
+
+        if ((Edit.Description?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Edit.MentionedUserIdsCsv))
+        {
+            ModelState.AddModelError(
+                $"{nameof(Edit)}.{nameof(Edit.Description)}",
+                "Select a user from suggestions after typing @ to create a mention.");
         }
 
         if (!ModelState.IsValid)

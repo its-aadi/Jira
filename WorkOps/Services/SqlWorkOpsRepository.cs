@@ -1,26 +1,49 @@
 using System.Data;
+using System.Net;
 using System.Security.Claims;
+using System.Text.Json;
+using WorkOps.Hubs;
 using WorkOps.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.SqlClient;
+using WebPush;
 
 namespace WorkOps.Services;
 
 public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 {
+    private const string MentionSourceIssueDescription = "IssueDescription";
+    private const string MentionSourceComment = "Comment";
+
     private readonly string _connectionString;
     private readonly ILogger<SqlWorkOpsRepository> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly IHubContext<NotificationsHub> _notificationsHubContext;
+    private readonly VapidDetails? _vapidDetails;
+    private readonly WebPushClient _webPushClient = new();
 
     public SqlWorkOpsRepository(
         IConfiguration configuration,
         ILogger<SqlWorkOpsRepository> logger,
-        IHttpContextAccessor httpContextAccessor)
+        IHttpContextAccessor httpContextAccessor,
+        IHubContext<NotificationsHub> notificationsHubContext)
     {
         _connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is missing.");
         _logger = logger;
         _httpContextAccessor = httpContextAccessor;
+        _notificationsHubContext = notificationsHubContext;
+
+        var webPushSubject = configuration["WebPush:Subject"];
+        var webPushPublicKey = configuration["WebPush:PublicKey"];
+        var webPushPrivateKey = configuration["WebPush:PrivateKey"];
+        if (!string.IsNullOrWhiteSpace(webPushSubject) &&
+            !string.IsNullOrWhiteSpace(webPushPublicKey) &&
+            !string.IsNullOrWhiteSpace(webPushPrivateKey))
+        {
+            _vapidDetails = new VapidDetails(webPushSubject, webPushPublicKey, webPushPrivateKey);
+        }
     }
 
     private int? GetActorUserId()
@@ -478,6 +501,63 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return list;
     }
 
+    public async Task<IReadOnlyList<LookupItem>> SearchUsersForMentionsAsync(string? query, int take)
+    {
+        if (take < 1)
+        {
+            take = 20;
+        }
+
+        if (take > 100)
+        {
+            take = 100;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var q = query?.Trim() ?? string.Empty;
+        if (q.Length > 80)
+        {
+            q = q[..80];
+        }
+
+        const string sql = """
+            SELECT TOP (@Take)
+                u.Id,
+                LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))) AS DisplayName
+            FROM Users u
+            WHERE u.IsActive = 1
+              AND (
+                    @Q = N''
+                 OR CHARINDEX(LOWER(@Q), LOWER(LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))))) > 0
+                 OR CHARINDEX(LOWER(@Q), LOWER(u.Email)) > 0
+              )
+            ORDER BY u.FirstName, u.LastName;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Take", take);
+        command.Parameters.AddWithValue("@Q", q);
+
+        var list = new List<LookupItem>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            if (!reader.IsDBNull(0) && !reader.IsDBNull(1))
+            {
+                var id = reader.GetInt32(0);
+                var name = reader.GetString(1);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    list.Add(new LookupItem { Id = id, Label = name });
+                }
+            }
+        }
+
+        return list;
+    }
+
     public async Task<Guid> CreateUserSessionAsync(int userId, string refreshTokenHash, string? userAgent, string? ip)
     {
         var id = Guid.NewGuid();
@@ -845,6 +925,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 await linkCmd.ExecuteNonQueryAsync();
             }
 
+            await SyncIssueDescriptionMentionsAsync(connection, transaction, issueId, input.Description, input.MentionedUserIdsCsv, actor);
+
             await transaction.CommitAsync();
             return issueId;
         }
@@ -880,47 +962,61 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
         await ApplyAuditSessionContextAsync(connection);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
 
-        var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Assignee.Trim());
-        var by = (object?)GetActorUserId() ?? DBNull.Value;
+        try
+        {
+            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim());
+            var actorUserId = GetActorUserId() ?? assigneeUserId;
+            var by = (object)actorUserId;
 
-        const string sql = """
-            UPDATE Issues
-            SET Title = @Title,
-                Summary = @Summary,
-                [Description] = @Description,
-                IssueType = @IssueType,
-                Priority = @Priority,
-                Status = @Status,
-                AssigneeUserId = @AssigneeUserId,
-                StoryPoints = @StoryPoints,
-                UpdatedUtc = SYSUTCDATETIME(),
-                UpdatedBy = @UpdatedBy
-            WHERE Id = @Id
-              AND (
-                    ISNULL(Title, N'') <> ISNULL(@Title, N'')
-                 OR ISNULL(Summary, N'') <> ISNULL(@Summary, N'')
-                 OR ISNULL([Description], N'') <> ISNULL(@Description, N'')
-                 OR ISNULL(IssueType, N'') <> ISNULL(@IssueType, N'')
-                 OR ISNULL(Priority, N'') <> ISNULL(@Priority, N'')
-                 OR ISNULL(Status, N'') <> ISNULL(@Status, N'')
-                 OR ISNULL(AssigneeUserId, -1) <> ISNULL(@AssigneeUserId, -1)
-                 OR ISNULL(StoryPoints, -2147483648) <> ISNULL(@StoryPoints, -2147483648)
-              );
-            """;
+            const string sql = """
+                UPDATE Issues
+                SET Title = @Title,
+                    Summary = @Summary,
+                    [Description] = @Description,
+                    IssueType = @IssueType,
+                    Priority = @Priority,
+                    Status = @Status,
+                    AssigneeUserId = @AssigneeUserId,
+                    StoryPoints = @StoryPoints,
+                    UpdatedUtc = SYSUTCDATETIME(),
+                    UpdatedBy = @UpdatedBy
+                WHERE Id = @Id
+                  AND (
+                        ISNULL(Title, N'') <> ISNULL(@Title, N'')
+                     OR ISNULL(Summary, N'') <> ISNULL(@Summary, N'')
+                     OR ISNULL([Description], N'') <> ISNULL(@Description, N'')
+                     OR ISNULL(IssueType, N'') <> ISNULL(@IssueType, N'')
+                     OR ISNULL(Priority, N'') <> ISNULL(@Priority, N'')
+                     OR ISNULL(Status, N'') <> ISNULL(@Status, N'')
+                     OR ISNULL(AssigneeUserId, -1) <> ISNULL(@AssigneeUserId, -1)
+                     OR ISNULL(StoryPoints, -2147483648) <> ISNULL(@StoryPoints, -2147483648)
+                  );
+                """;
 
-        await using var command = new SqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@Title", input.Title);
-        command.Parameters.AddWithValue("@Summary", input.Summary);
-        command.Parameters.AddWithValue("@Description", input.Description);
-        command.Parameters.AddWithValue("@IssueType", input.IssueType);
-        command.Parameters.AddWithValue("@Priority", input.Priority);
-        command.Parameters.AddWithValue("@Status", input.Status);
-        command.Parameters.AddWithValue("@AssigneeUserId", assigneeUserId);
-        command.Parameters.AddWithValue("@UpdatedBy", by);
-        command.Parameters.Add("@StoryPoints", SqlDbType.Int).Value = input.StoryPoints ?? (object)DBNull.Value;
-        command.Parameters.AddWithValue("@Id", issueId);
-        await command.ExecuteNonQueryAsync();
+            await using var command = new SqlCommand(sql, connection, transaction);
+            command.Parameters.AddWithValue("@Title", input.Title);
+            command.Parameters.AddWithValue("@Summary", input.Summary);
+            command.Parameters.AddWithValue("@Description", input.Description);
+            command.Parameters.AddWithValue("@IssueType", input.IssueType);
+            command.Parameters.AddWithValue("@Priority", input.Priority);
+            command.Parameters.AddWithValue("@Status", input.Status);
+            command.Parameters.AddWithValue("@AssigneeUserId", assigneeUserId);
+            command.Parameters.AddWithValue("@UpdatedBy", by);
+            command.Parameters.Add("@StoryPoints", SqlDbType.Int).Value = input.StoryPoints ?? (object)DBNull.Value;
+            command.Parameters.AddWithValue("@Id", issueId);
+            await command.ExecuteNonQueryAsync();
+
+            await SyncIssueDescriptionMentionsAsync(connection, transaction, issueId, input.Description, input.MentionedUserIdsCsv, actorUserId);
+
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
     }
 
     public async Task AddCommentAsync(int issueId, CommentInput input)
@@ -928,25 +1024,553 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
         await ApplyAuditSessionContextAsync(connection);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
 
-        var authorUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Author.Trim());
-        var cBy = (object)authorUserId;
+        try
+        {
+            var authorUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Author.Trim());
+            var cBy = (object)authorUserId;
+
+            const string insertSql = """
+                INSERT INTO Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                VALUES (@IssueId, @AuthorUserId, @Body, SYSUTCDATETIME(), NULL, @CBy, NULL);
+                SELECT CAST(SCOPE_IDENTITY() AS INT);
+                """;
+
+            await using var insertCommand = new SqlCommand(insertSql, connection, transaction);
+            insertCommand.Parameters.AddWithValue("@IssueId", issueId);
+            insertCommand.Parameters.AddWithValue("@AuthorUserId", authorUserId);
+            insertCommand.Parameters.AddWithValue("@Body", input.Body);
+            insertCommand.Parameters.AddWithValue("@CBy", cBy);
+            var commentId = Convert.ToInt32(await insertCommand.ExecuteScalarAsync());
+
+            const string touchIssueSql = """
+                UPDATE Issues
+                SET UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @IBy
+                WHERE Id = @IssueId;
+                """;
+            await using var touchIssueCommand = new SqlCommand(touchIssueSql, connection, transaction);
+            var iBy = (object?)GetActorUserId() ?? cBy;
+            touchIssueCommand.Parameters.AddWithValue("@IBy", iBy);
+            touchIssueCommand.Parameters.AddWithValue("@IssueId", issueId);
+            await touchIssueCommand.ExecuteNonQueryAsync();
+
+            await CreateCommentMentionNotificationsAsync(connection, transaction, issueId, commentId, input.Body, input.MentionedUserIdsCsv, authorUserId);
+
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+    }
+
+    public async Task<int> GetUnreadNotificationCountAsync(int userId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        const string sql = "SELECT COUNT(*) FROM Notifications WHERE UserId = @UserId AND IsRead = 0;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    public async Task<IReadOnlyList<UserNotification>> GetNotificationsAsync(int userId, int take)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
 
         const string sql = """
-            INSERT INTO Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@IssueId, @AuthorUserId, @Body, SYSUTCDATETIME(), NULL, @CBy, NULL);
-
-            UPDATE Issues SET UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @IBy WHERE Id = @IssueId;
+            SELECT TOP (@Take)
+                n.Id,
+                n.Title,
+                n.Body,
+                n.Url,
+                i.IssueKey,
+                p.[Key] AS ProjectKey,
+                n.IsRead,
+                n.CreatedUtc
+            FROM Notifications n
+            OUTER APPLY
+            (
+                SELECT CASE
+                    WHEN n.Url LIKE '/Issues/Details/%'
+                        THEN TRY_CONVERT(INT, RIGHT(n.Url, CHARINDEX('/', REVERSE(n.Url)) - 1))
+                    WHEN n.Url LIKE '/Issues/Details?id=%'
+                        THEN TRY_CONVERT(INT, SUBSTRING(n.Url, LEN('/Issues/Details?id=') + 1, 32))
+                    ELSE NULL
+                END AS IssueId
+            ) parsed
+            LEFT JOIN Issues i ON i.Id = parsed.IssueId
+            LEFT JOIN Projects p ON p.Id = i.ProjectId
+            WHERE n.UserId = @UserId
+            ORDER BY n.CreatedUtc DESC, n.Id DESC;
             """;
 
         await using var command = new SqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@IssueId", issueId);
-        command.Parameters.AddWithValue("@AuthorUserId", authorUserId);
-        command.Parameters.AddWithValue("@Body", input.Body);
-        command.Parameters.AddWithValue("@CBy", cBy);
-        var iBy = (object?)GetActorUserId() ?? cBy;
-        command.Parameters.AddWithValue("@IBy", iBy);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@Take", take <= 0 ? 20 : Math.Min(take, 200));
+
+        await using var reader = await command.ExecuteReaderAsync();
+        var result = new List<UserNotification>();
+        while (await reader.ReadAsync())
+        {
+            result.Add(new UserNotification
+            {
+                Id = reader.GetInt32(0),
+                Title = reader.GetString(1),
+                Body = reader.GetString(2),
+                Url = reader.GetString(3),
+                IssueKey = reader.IsDBNull(4) ? null : reader.GetString(4),
+                ProjectKey = reader.IsDBNull(5) ? null : reader.GetString(5),
+                IsRead = reader.GetBoolean(6),
+                CreatedUtc = reader.GetDateTime(7)
+            });
+        }
+
+        return result;
+    }
+
+    public async Task MarkAllNotificationsReadAsync(int userId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+
+        const string sql = """
+            UPDATE Notifications
+            SET IsRead = 1,
+                ReadUtc = SYSUTCDATETIME(),
+                UpdatedUtc = SYSUTCDATETIME(),
+                UpdatedBy = @UpdatedBy
+            WHERE UserId = @UserId
+              AND IsRead = 0;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@UpdatedBy", (object?)GetActorUserId() ?? DBNull.Value);
         await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task MarkNotificationReadAsync(int userId, int notificationId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+
+        const string sql = """
+            UPDATE Notifications
+            SET IsRead = 1,
+                ReadUtc = SYSUTCDATETIME(),
+                UpdatedUtc = SYSUTCDATETIME(),
+                UpdatedBy = @UpdatedBy
+            WHERE Id = @NotificationId
+              AND UserId = @UserId
+              AND IsRead = 0;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@NotificationId", notificationId);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@UpdatedBy", (object?)GetActorUserId() ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task UpsertPushSubscriptionAsync(int userId, string endpoint, string p256dh, string auth)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+
+        const string sql = """
+            IF EXISTS (
+                SELECT 1
+                FROM PushSubscriptions
+                WHERE UserId = @UserId
+                  AND EndpointHash = HASHBYTES('SHA2_256', @Endpoint)
+            )
+            BEGIN
+                UPDATE PushSubscriptions
+                SET Endpoint = @Endpoint,
+                    P256dh = @P256dh,
+                    Auth = @Auth,
+                    UpdatedUtc = SYSUTCDATETIME(),
+                    UpdatedBy = @UpdatedBy
+                WHERE UserId = @UserId
+                  AND EndpointHash = HASHBYTES('SHA2_256', @Endpoint);
+            END
+            ELSE
+            BEGIN
+                INSERT INTO PushSubscriptions
+                (UserId, Endpoint, EndpointHash, P256dh, Auth, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                VALUES
+                (@UserId, @Endpoint, HASHBYTES('SHA2_256', @Endpoint), @P256dh, @Auth, SYSUTCDATETIME(), NULL, @UpdatedBy, NULL);
+            END;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@Endpoint", endpoint);
+        command.Parameters.AddWithValue("@P256dh", p256dh);
+        command.Parameters.AddWithValue("@Auth", auth);
+        command.Parameters.AddWithValue("@UpdatedBy", (object?)GetActorUserId() ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task RemovePushSubscriptionAsync(int userId, string endpoint)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+
+        const string sql = """
+            DELETE FROM PushSubscriptions
+            WHERE UserId = @UserId
+              AND EndpointHash = HASHBYTES('SHA2_256', @Endpoint);
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@Endpoint", endpoint);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task<IReadOnlyList<PushSubscriptionRecord>> GetPushSubscriptionsAsync(int userId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT Id, UserId, Endpoint, P256dh, Auth
+            FROM PushSubscriptions
+            WHERE UserId = @UserId;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+
+        var result = new List<PushSubscriptionRecord>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            result.Add(new PushSubscriptionRecord
+            {
+                Id = reader.GetInt32(0),
+                UserId = reader.GetInt32(1),
+                Endpoint = reader.GetString(2),
+                P256dh = reader.GetString(3),
+                Auth = reader.GetString(4)
+            });
+        }
+
+        return result;
+    }
+
+    private static HashSet<int> ParseMentionedUserIds(string? csv)
+    {
+        var result = new HashSet<int>();
+        if (string.IsNullOrWhiteSpace(csv))
+        {
+            return result;
+        }
+
+        foreach (var token in csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (int.TryParse(token, out var id) && id > 0)
+            {
+                result.Add(id);
+            }
+        }
+
+        return result;
+    }
+
+    private static async Task<HashSet<int>> ResolveActiveUserIdsAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        IEnumerable<int> userIds)
+    {
+        var normalized = userIds.Where(x => x > 0).Distinct().ToList();
+        if (normalized.Count == 0)
+        {
+            return [];
+        }
+
+        const string sql = """
+            SELECT Id
+            FROM Users
+            WHERE IsActive = 1
+              AND Id = @Id;
+            """;
+
+        var result = new HashSet<int>();
+        foreach (var userId in normalized)
+        {
+            await using var command = new SqlCommand(sql, connection, transaction);
+            command.Parameters.AddWithValue("@Id", userId);
+            var id = await command.ExecuteScalarAsync();
+            if (id is not null && id != DBNull.Value)
+            {
+                result.Add(Convert.ToInt32(id));
+            }
+        }
+
+        return result;
+    }
+
+    private static async Task<HashSet<int>> GetExistingMentionedUserIdsAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        int issueId,
+        string sourceType)
+    {
+        const string sql = """
+            SELECT MentionedUserId
+            FROM Mentions
+            WHERE IssueId = @IssueId
+              AND SourceType = @SourceType;
+            """;
+
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@IssueId", issueId);
+        command.Parameters.AddWithValue("@SourceType", sourceType);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        var result = new HashSet<int>();
+        while (await reader.ReadAsync())
+        {
+            result.Add(reader.GetInt32(0));
+        }
+
+        return result;
+    }
+
+    private async Task SyncIssueDescriptionMentionsAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        int issueId,
+        string description,
+        string? mentionedUserIdsCsv,
+        int mentionedByUserId)
+    {
+        var issueKey = await GetIssueKeyByIssueIdAsync(connection, transaction, issueId);
+        var projectKey = await GetProjectKeyByIssueIdAsync(connection, transaction, issueId);
+        var targetIds = await ResolveActiveUserIdsAsync(connection, transaction, ParseMentionedUserIds(mentionedUserIdsCsv));
+
+        var existingIds = await GetExistingMentionedUserIdsAsync(connection, transaction, issueId, MentionSourceIssueDescription);
+
+        var toAdd = targetIds.Where(x => !existingIds.Contains(x)).ToList();
+        var toRemove = existingIds.Where(x => !targetIds.Contains(x)).ToList();
+
+        foreach (var userId in toAdd)
+        {
+            await InsertMentionAndNotificationAsync(
+                connection,
+                transaction,
+                issueId,
+                null,
+                MentionSourceIssueDescription,
+                mentionedByUserId,
+                userId,
+                $"You were mentioned in issue {issueKey} description.",
+                $"Mention in {issueKey}",
+                $"/Issues/Details/{issueId}",
+                issueKey,
+                projectKey);
+        }
+
+        foreach (var userId in toRemove)
+        {
+            const string deleteSql = """
+                DELETE FROM Mentions
+                WHERE IssueId = @IssueId
+                  AND MentionedUserId = @MentionedUserId
+                  AND SourceType = @SourceType;
+                """;
+            await using var deleteCommand = new SqlCommand(deleteSql, connection, transaction);
+            deleteCommand.Parameters.AddWithValue("@IssueId", issueId);
+            deleteCommand.Parameters.AddWithValue("@MentionedUserId", userId);
+            deleteCommand.Parameters.AddWithValue("@SourceType", MentionSourceIssueDescription);
+            await deleteCommand.ExecuteNonQueryAsync();
+        }
+    }
+
+    private async Task CreateCommentMentionNotificationsAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        int issueId,
+        int commentId,
+        string body,
+        string? mentionedUserIdsCsv,
+        int mentionedByUserId)
+    {
+        var issueKey = await GetIssueKeyByIssueIdAsync(connection, transaction, issueId);
+        var projectKey = await GetProjectKeyByIssueIdAsync(connection, transaction, issueId);
+        var mentionedUserIds = await ResolveActiveUserIdsAsync(connection, transaction, ParseMentionedUserIds(mentionedUserIdsCsv));
+
+        foreach (var userId in mentionedUserIds)
+        {
+            await InsertMentionAndNotificationAsync(
+                connection,
+                transaction,
+                issueId,
+                commentId,
+                MentionSourceComment,
+                mentionedByUserId,
+                userId,
+                $"You were mentioned in a comment on {issueKey}.",
+                $"Mention in {issueKey}",
+                $"/Issues/Details/{issueId}",
+                issueKey,
+                projectKey);
+        }
+    }
+
+    private static async Task<string> GetIssueKeyByIssueIdAsync(SqlConnection connection, SqlTransaction transaction, int issueId)
+    {
+        const string sql = "SELECT IssueKey FROM Issues WHERE Id = @IssueId;";
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@IssueId", issueId);
+        var issueKey = await command.ExecuteScalarAsync();
+        return issueKey is string key && !string.IsNullOrWhiteSpace(key)
+            ? key
+            : $"Issue #{issueId}";
+    }
+
+    private async Task InsertMentionAndNotificationAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        int issueId,
+        int? commentId,
+        string sourceType,
+        int mentionedByUserId,
+        int mentionedUserId,
+        string notificationBody,
+        string notificationTitle,
+        string url,
+        string issueKey,
+        string projectKey)
+    {
+        const string mentionSql = """
+            DECLARE @Inserted TABLE (Id INT, CreatedUtc DATETIME2(3));
+
+            IF NOT EXISTS (
+                SELECT 1
+                FROM Mentions
+                WHERE SourceType = @SourceType
+                  AND IssueId = @IssueId
+                  AND ISNULL(CommentId, -1) = ISNULL(@CommentId, -1)
+                  AND MentionedUserId = @MentionedUserId
+            )
+            BEGIN
+                INSERT INTO Mentions
+                (IssueId, CommentId, SourceType, MentionedUserId, MentionedByUserId, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                VALUES
+                (@IssueId, @CommentId, @SourceType, @MentionedUserId, @MentionedByUserId, SYSUTCDATETIME(), NULL, @MentionedByUserId, NULL);
+
+                INSERT INTO Notifications
+                (UserId, [Type], Title, Body, Url, IsRead, ReadUtc, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                OUTPUT inserted.Id, inserted.CreatedUtc INTO @Inserted(Id, CreatedUtc)
+                VALUES
+                (@MentionedUserId, N'Mention', @Title, @Body, @Url, 0, NULL, SYSUTCDATETIME(), NULL, @MentionedByUserId, NULL);
+            END;
+
+            SELECT TOP (1) Id, CreatedUtc FROM @Inserted;
+            """;
+
+        await using var command = new SqlCommand(mentionSql, connection, transaction);
+        command.Parameters.AddWithValue("@IssueId", issueId);
+        command.Parameters.Add("@CommentId", SqlDbType.Int).Value = commentId ?? (object)DBNull.Value;
+        command.Parameters.AddWithValue("@SourceType", sourceType);
+        command.Parameters.AddWithValue("@MentionedUserId", mentionedUserId);
+        command.Parameters.AddWithValue("@MentionedByUserId", mentionedByUserId);
+        command.Parameters.AddWithValue("@Title", notificationTitle);
+        command.Parameters.AddWithValue("@Body", notificationBody);
+        command.Parameters.AddWithValue("@Url", url);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return;
+        }
+
+        var notificationId = reader.GetInt32(0);
+        var createdUtc = reader.GetDateTime(1);
+        var notificationPayload = new
+        {
+            id = notificationId,
+            title = notificationTitle,
+            body = notificationBody,
+            url,
+            issueKey,
+            projectKey,
+            createdUtc
+        };
+
+        await _notificationsHubContext.Clients
+            .User(mentionedUserId.ToString())
+            .SendAsync(
+                "notificationReceived",
+                notificationPayload);
+
+        await SendWebPushNotificationAsync(mentionedUserId, notificationPayload);
+    }
+
+    private async Task SendWebPushNotificationAsync(int userId, object payload)
+    {
+        if (_vapidDetails is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<PushSubscriptionRecord> subscriptions;
+        try
+        {
+            subscriptions = await GetPushSubscriptionsAsync(userId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load push subscriptions for user {UserId}", userId);
+            return;
+        }
+
+        if (subscriptions.Count == 0)
+        {
+            return;
+        }
+
+        var jsonPayload = JsonSerializer.Serialize(payload);
+        foreach (var subscription in subscriptions)
+        {
+            var pushSubscription = new PushSubscription(subscription.Endpoint, subscription.P256dh, subscription.Auth);
+            try
+            {
+                await _webPushClient.SendNotificationAsync(pushSubscription, jsonPayload, _vapidDetails);
+            }
+            catch (WebPushException ex) when (ex.StatusCode == HttpStatusCode.Gone || ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                await RemovePushSubscriptionAsync(userId, subscription.Endpoint);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send web push for user {UserId}", userId);
+            }
+        }
+    }
+
+    private static async Task<string> GetProjectKeyByIssueIdAsync(SqlConnection connection, SqlTransaction transaction, int issueId)
+    {
+        const string sql = """
+            SELECT p.[Key]
+            FROM Issues i
+            INNER JOIN Projects p ON p.Id = i.ProjectId
+            WHERE i.Id = @IssueId;
+            """;
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@IssueId", issueId);
+        var key = (string?)await command.ExecuteScalarAsync();
+        return string.IsNullOrWhiteSpace(key) ? string.Empty : key;
     }
 
     private static async Task<string> GetProjectKeyAsync(SqlConnection connection, SqlTransaction transaction, int projectId)
@@ -1244,6 +1868,80 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     CONSTRAINT FK_Comments_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
                     CONSTRAINT FK_Comments_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
                 );
+            END;
+
+            IF OBJECT_ID(N'Notifications', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Notifications
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    UserId INT NOT NULL,
+                    [Type] NVARCHAR(32) NOT NULL,
+                    Title NVARCHAR(180) NOT NULL,
+                    Body NVARCHAR(600) NOT NULL,
+                    Url NVARCHAR(300) NOT NULL,
+                    IsRead BIT NOT NULL CONSTRAINT DF_Notifications_IsRead DEFAULT (0),
+                    ReadUtc DATETIME2(3) NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Notifications_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_Notifications_Users_UserId FOREIGN KEY (UserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_Notifications_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_Notifications_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+
+                CREATE INDEX IX_Notifications_User_Read_Created
+                    ON Notifications(UserId, IsRead, CreatedUtc DESC);
+            END;
+
+            IF OBJECT_ID(N'PushSubscriptions', N'U') IS NULL
+            BEGIN
+                CREATE TABLE PushSubscriptions
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    UserId INT NOT NULL,
+                    Endpoint NVARCHAR(1000) NOT NULL,
+                    EndpointHash VARBINARY(32) NOT NULL,
+                    P256dh NVARCHAR(256) NOT NULL,
+                    Auth NVARCHAR(256) NOT NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_PushSubscriptions_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_PushSubscriptions_Users_UserId FOREIGN KEY (UserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_PushSubscriptions_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_PushSubscriptions_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+
+                CREATE UNIQUE INDEX UX_PushSubscriptions_User_EndpointHash
+                    ON PushSubscriptions(UserId, EndpointHash);
+            END;
+
+            IF OBJECT_ID(N'Mentions', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Mentions
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    IssueId INT NOT NULL,
+                    CommentId INT NULL,
+                    SourceType NVARCHAR(32) NOT NULL,
+                    MentionedUserId INT NOT NULL,
+                    MentionedByUserId INT NOT NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Mentions_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_Mentions_Issues_IssueId FOREIGN KEY (IssueId) REFERENCES Issues(Id),
+                    CONSTRAINT FK_Mentions_Comments_CommentId FOREIGN KEY (CommentId) REFERENCES Comments(Id),
+                    CONSTRAINT FK_Mentions_Users_MentionedUserId FOREIGN KEY (MentionedUserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_Mentions_Users_MentionedByUserId FOREIGN KEY (MentionedByUserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_Mentions_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_Mentions_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+
+                CREATE UNIQUE INDEX UX_Mentions_Source_User
+                    ON Mentions(SourceType, IssueId, CommentId, MentionedUserId);
             END;
 
             IF OBJECT_ID(N'AuditEvents', N'U') IS NULL
