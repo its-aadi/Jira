@@ -16,6 +16,7 @@ public sealed class ProjectSummary
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string Lead { get; set; } = string.Empty;
+    public string DeliveryModel { get; set; } = DeliveryModelExtensions.Kanban;
     public int OpenIssueCount { get; set; }
     public int DoneIssueCount { get; set; }
 }
@@ -27,6 +28,7 @@ public sealed class ProjectBoard
     public string Name { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
     public string Lead { get; init; } = string.Empty;
+    public string DeliveryModel { get; init; } = DeliveryModelExtensions.Kanban;
     public List<ProjectContributor> Contributors { get; init; } = [];
     public List<BoardColumn> Columns { get; init; } = [];
     public List<IssueSummary> Backlog { get; init; } = [];
@@ -69,6 +71,7 @@ public sealed class IssueDetails
     public int ProjectId { get; init; }
     public string ProjectKey { get; init; } = string.Empty;
     public string ProjectName { get; init; } = string.Empty;
+    public string ProjectDeliveryModel { get; init; } = DeliveryModelExtensions.Kanban;
     public string Title { get; init; } = string.Empty;
     public string Summary { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
@@ -185,6 +188,10 @@ public sealed class ProjectCreateInput
 
     [Required, StringLength(80)]
     public string Lead { get; set; } = string.Empty;
+
+    [Required]
+    [Display(Name = "Delivery model")]
+    public string DeliveryModel { get; set; } = DeliveryModelExtensions.Kanban;
 }
 
 /// <summary>Project metadata for the edit form (key is read-only in the UI).</summary>
@@ -195,6 +202,7 @@ public sealed class ProjectForEdit
     public string Name { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
     public string Lead { get; init; } = string.Empty;
+    public string DeliveryModel { get; init; } = DeliveryModelExtensions.Kanban;
 }
 
 /// <summary>Update payload for an existing project (key cannot be changed).</summary>
@@ -209,6 +217,10 @@ public sealed class ProjectUpdateInput
     [Required, StringLength(80)]
     [Display(Name = "Lead")]
     public string Lead { get; set; } = string.Empty;
+
+    [Required]
+    [Display(Name = "Delivery model")]
+    public string DeliveryModel { get; set; } = DeliveryModelExtensions.Kanban;
 }
 
 public sealed class ProjectWorkItemFilter
@@ -380,4 +392,69 @@ public static class IssueTypeExtensions
 
     /// <summary>Epics first, then work that typically rolls up to them.</summary>
     public static readonly IReadOnlyList<string> AllTokens = [Epic, Story, Task, Bug];
+}
+
+public static class DeliveryModelExtensions
+{
+    public const string Waterfall = "Waterfall";
+    public const string Scrum = "Scrum";
+    public const string Kanban = "Kanban";
+    public const string Hybrid = "Hybrid";
+    public const string Agile = "Agile";
+
+    public static readonly IReadOnlyList<string> AllTokens = [Waterfall, Scrum, Kanban, Hybrid, Agile];
+
+    public const int KanbanWipWarningThreshold = 5;
+
+    public static string ToLabel(string token) => token;
+
+    public static IReadOnlyList<string> GetGuidance(string token) => token switch
+    {
+        Waterfall =>
+        [
+            "Prefer forward-only progress from backlog to done.",
+            "Set start and end dates for non-epic items.",
+            "Use phase gate checklist in the description."
+        ],
+        Scrum =>
+        [
+            "Break work into sprint-sized stories and tasks.",
+            "Prefer smaller story points per item.",
+            "Check definition of done before moving to done."
+        ],
+        Kanban =>
+        [
+            "Keep work in progress limited per assignee.",
+            "Prefer small items for steady flow.",
+            "Move work continuously across the board."
+        ],
+        Hybrid =>
+        [
+            "Blend sprint planning with continuous delivery flow.",
+            "Use dates for milestones and track throughput."
+        ],
+        _ =>
+        [
+            "Deliver iteratively with frequent reviews.",
+            "Prefer small, testable work increments."
+        ]
+    };
+
+    public static IReadOnlyList<string> GetStandardStatusPath(string token) => token switch
+    {
+        Waterfall or Scrum or Kanban or Hybrid or Agile => [IssueStatusExtensions.Backlog, IssueStatusExtensions.InProgress, IssueStatusExtensions.InReview, IssueStatusExtensions.Done],
+        _ => [IssueStatusExtensions.Backlog, IssueStatusExtensions.InProgress, IssueStatusExtensions.InReview, IssueStatusExtensions.Done]
+    };
+
+    public static string GetStatusPathLabel(string token) =>
+        string.Join(" -> ", GetStandardStatusPath(token).Select(IssueStatusExtensions.ToLabel));
+
+    public static int GetStatusRank(string status) => status switch
+    {
+        IssueStatusExtensions.Backlog => 0,
+        IssueStatusExtensions.InProgress => 1,
+        IssueStatusExtensions.InReview => 2,
+        IssueStatusExtensions.Done => 3,
+        _ => 0
+    };
 }

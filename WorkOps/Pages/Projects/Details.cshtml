@@ -41,6 +41,10 @@ else
                 <div class="side-value WorkOps-mono">@Model.Project.Key</div>
             </div>
             <div class="project-overview-detail" role="listitem">
+                <span class="side-label">Delivery model</span>
+                <div class="side-value">@Model.Project.DeliveryModel</div>
+            </div>
+            <div class="project-overview-detail" role="listitem">
                 <span class="side-label">Backlog issues</span>
                 <div class="side-value">@Model.Project.Backlog.Count</div>
             </div>

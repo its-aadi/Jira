@@ -32,6 +32,17 @@
                         <span asp-validation-for="Input.Lead" class="text-danger"></span>
                     </div>
 
+                    <div class="form-field">
+                        <label asp-for="Input.DeliveryModel"></label>
+                        <select asp-for="Input.DeliveryModel">
+                            @foreach (var deliveryModel in Model.DeliveryModels)
+                            {
+                                <option value="@deliveryModel">@deliveryModel</option>
+                            }
+                        </select>
+                        <span asp-validation-for="Input.DeliveryModel" class="text-danger"></span>
+                    </div>
+
                     <div class="form-field full">
                         <label asp-for="Input.Name"></label>
                         <input asp-for="Input.Name" />
@@ -60,6 +71,10 @@
             <div class="side-section">
                 <label class="side-label">Lead</label>
                 <div class="side-value">The project lead appears in project details and dashboard summaries.</div>
+            </div>
+            <div class="side-section">
+                <label class="side-label">Delivery model</label>
+                <div class="side-value">Pick the standard workflow style (Waterfall, Scrum, Kanban, Hybrid, or Agile) for this project.</div>
             </div>
         </aside>
     </div>

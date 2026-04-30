@@ -36,6 +36,10 @@ public class IndexModel : PageModel
     public IReadOnlyList<BoardColumn> FilteredColumns { get; private set; } = [];
 
     public IReadOnlyList<string> Assignees { get; private set; } = [];
+    public string DeliveryStatusPath =>
+        Project is null
+            ? DeliveryModelExtensions.GetStatusPathLabel(DeliveryModelExtensions.Kanban)
+            : DeliveryModelExtensions.GetStatusPathLabel(Project.DeliveryModel);
 
     public bool HasActiveFilters =>
         !string.IsNullOrWhiteSpace(Search) ||

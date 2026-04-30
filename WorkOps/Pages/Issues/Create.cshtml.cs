@@ -31,6 +31,9 @@ public class CreateModel : PageModel
     public IReadOnlyList<string> IssueTypes => IssueTypeExtensions.AllTokens;
     public IReadOnlyList<string> Priorities => IssuePriorityExtensions.AllTokens;
     public IReadOnlyList<string> Statuses => IssueStatusExtensions.AllTokens;
+    public string SelectedDeliveryModel { get; private set; } = DeliveryModelExtensions.Kanban;
+    public IReadOnlyList<string> DeliveryGuidance => DeliveryModelExtensions.GetGuidance(SelectedDeliveryModel);
+    public string DeliveryStatusPath => DeliveryModelExtensions.GetStatusPathLabel(SelectedDeliveryModel);
 
     public List<SelectListItem> ParentLinkOptions { get; private set; } = [];
 
@@ -76,6 +79,7 @@ public class CreateModel : PageModel
 
         await LoadParentLinkOptionsAsync();
         await SetReporterDisplayAsync();
+        await LoadDeliveryModelAsync();
     }
 
     public async Task<IActionResult> OnPostAsync()
@@ -112,6 +116,7 @@ public class CreateModel : PageModel
 
         await LoadParentLinkOptionsAsync();
         await SetReporterDisplayAsync();
+        await LoadDeliveryModelAsync();
 
         if ((Input.Description?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Input.MentionedUserIdsCsv))
         {
@@ -123,6 +128,12 @@ public class CreateModel : PageModel
         if (!ModelState.IsValid)
         {
             return Page();
+        }
+
+        var softWarnings = await CollectSoftWarningsAsync();
+        if (softWarnings.Count > 0)
+        {
+            TempData.SetInfo(string.Join(" ", softWarnings));
         }
 
         int issueId;
@@ -230,5 +241,58 @@ public class CreateModel : PageModel
         }
 
         ParentLinkOptions = items;
+    }
+
+    private async Task LoadDeliveryModelAsync()
+    {
+        if (Input.ProjectId <= 0)
+        {
+            SelectedDeliveryModel = DeliveryModelExtensions.Kanban;
+            return;
+        }
+
+        SelectedDeliveryModel = await _repository.GetProjectDeliveryModelAsync(Input.ProjectId)
+            ?? DeliveryModelExtensions.Kanban;
+    }
+
+    private async Task<List<string>> CollectSoftWarningsAsync()
+    {
+        var warnings = new List<string>();
+        var rank = DeliveryModelExtensions.GetStatusRank(Input.Status);
+        if (rank > DeliveryModelExtensions.GetStatusRank(IssueStatusExtensions.InProgress))
+        {
+            warnings.Add($"Workflow guidance ({SelectedDeliveryModel}): new items usually start in {IssueStatusExtensions.ToLabel(IssueStatusExtensions.Backlog)} or {IssueStatusExtensions.ToLabel(IssueStatusExtensions.InProgress)}.");
+        }
+
+        if (string.Equals(SelectedDeliveryModel, DeliveryModelExtensions.Waterfall, StringComparison.Ordinal) &&
+            !string.Equals(Input.IssueType, IssueTypeExtensions.Epic, StringComparison.Ordinal) &&
+            (!Input.StartDate.HasValue || !Input.EndDate.HasValue))
+        {
+            warnings.Add("Waterfall guidance: set both start and end dates for non-epic items.");
+        }
+
+        if (string.Equals(SelectedDeliveryModel, DeliveryModelExtensions.Kanban, StringComparison.Ordinal))
+        {
+            var inProgressCount = await _repository.GetInProgressIssueCountForAssigneeAsync(Input.ProjectId, Input.Assignee);
+            if (string.Equals(Input.Status, IssueStatusExtensions.InProgress, StringComparison.Ordinal))
+            {
+                inProgressCount++;
+            }
+
+            if (inProgressCount > DeliveryModelExtensions.KanbanWipWarningThreshold)
+            {
+                warnings.Add($"Kanban guidance: assignee WIP is {inProgressCount}, above recommended threshold {DeliveryModelExtensions.KanbanWipWarningThreshold}.");
+            }
+        }
+
+        if ((string.Equals(SelectedDeliveryModel, DeliveryModelExtensions.Scrum, StringComparison.Ordinal) ||
+             string.Equals(SelectedDeliveryModel, DeliveryModelExtensions.Kanban, StringComparison.Ordinal)) &&
+            Input.StoryPoints.HasValue &&
+            Input.StoryPoints.Value > 8)
+        {
+            warnings.Add($"{SelectedDeliveryModel} guidance: consider splitting work items larger than 8 story points.");
+        }
+
+        return warnings;
     }
 }

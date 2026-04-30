@@ -16,6 +16,10 @@
         <div class="create-form-card">
             <h1>Create issue</h1>
             <p class="page-muted">Create a work item with clear scope, owner, and priority.</p>
+            <p class="page-muted mb-2">
+                Delivery model: <strong>@Model.SelectedDeliveryModel</strong>
+                <span class="ms-2">(@Model.DeliveryStatusPath)</span>
+            </p>
 
             <form method="post" class="mt-4">
                 <input type="hidden" asp-for="ReturnUrl" />
@@ -128,6 +132,15 @@
             <div class="side-section">
                 <label class="side-label">Tips</label>
                 <div class="side-value">Keep the title short and outcome-focused.</div>
+            </div>
+            <div class="side-section">
+                <label class="side-label">Workflow guidance</label>
+                <div class="side-value">
+                    @foreach (var hint in Model.DeliveryGuidance)
+                    {
+                        <div>@hint</div>
+                    }
+                </div>
             </div>
             <div class="side-section">
                 <label class="side-label">Description</label>

@@ -36,6 +36,17 @@
                         <span asp-validation-for="Input.Lead" class="text-danger"></span>
                     </div>
 
+                    <div class="form-field">
+                        <label asp-for="Input.DeliveryModel"></label>
+                        <select asp-for="Input.DeliveryModel">
+                            @foreach (var deliveryModel in Model.DeliveryModels)
+                            {
+                                <option value="@deliveryModel">@deliveryModel</option>
+                            }
+                        </select>
+                        <span asp-validation-for="Input.DeliveryModel" class="text-danger"></span>
+                    </div>
+
                     <div class="form-field full">
                         <label asp-for="Input.Name"></label>
                         <input asp-for="Input.Name" />
@@ -60,6 +71,10 @@
             <div class="side-section">
                 <label class="side-label">Scope</label>
                 <div class="side-value">Issue keys in this project use the <strong>@Model.ProjectKey</strong> prefix.</div>
+            </div>
+            <div class="side-section">
+                <label class="side-label">Delivery model</label>
+                <div class="side-value">Changing this updates workflow guidance shown in issue and board pages.</div>
             </div>
         </aside>
     </div>

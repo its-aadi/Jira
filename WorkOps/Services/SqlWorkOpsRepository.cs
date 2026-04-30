@@ -191,7 +191,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await connection.OpenAsync();
 
         const string sql = """
-            SELECT p.Id, p.[Key], p.[Name], p.[Description],
+            SELECT p.Id, p.[Key], p.[Name], p.[Description], p.DeliveryModel,
                    CONCAT(u.FirstName, ' ', u.LastName) AS LeadName
             FROM Projects p
             INNER JOIN Users u ON u.Id = p.LeadUserId
@@ -213,7 +213,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             Key = reader.GetString(1),
             Name = reader.GetString(2),
             Description = reader.GetString(3),
-            Lead = reader.GetString(4)
+            DeliveryModel = reader.GetString(4),
+            Lead = reader.GetString(5)
         };
 
         await reader.CloseAsync();
@@ -255,8 +256,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         var by = (object?)GetActorUserId() ?? DBNull.Value;
 
         const string insertSql = """
-            INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
-            VALUES (@Key, @Name, @Description, @LeadUserId, @CreatedBy, NULL, SYSUTCDATETIME(), NULL);
+            INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, DeliveryModel, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
+            VALUES (@Key, @Name, @Description, @LeadUserId, @DeliveryModel, @CreatedBy, NULL, SYSUTCDATETIME(), NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
@@ -265,6 +266,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@Name", input.Name.Trim());
         command.Parameters.AddWithValue("@Description", input.Description.Trim());
         command.Parameters.AddWithValue("@LeadUserId", leadUserId);
+        command.Parameters.AddWithValue("@DeliveryModel", NormalizeDeliveryModel(input.DeliveryModel));
         command.Parameters.AddWithValue("@CreatedBy", by);
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
@@ -275,7 +277,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await connection.OpenAsync();
 
         const string sql = """
-            SELECT p.Id, p.[Key], p.[Name], p.[Description], CONCAT(u.FirstName, N' ', u.LastName) AS LeadName
+            SELECT p.Id, p.[Key], p.[Name], p.[Description], p.DeliveryModel, CONCAT(u.FirstName, N' ', u.LastName) AS LeadName
             FROM Projects p
             INNER JOIN Users u ON u.Id = p.LeadUserId
             WHERE p.Id = @Id AND p.IsActive = 1;
@@ -295,7 +297,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             Key = reader.GetString(1),
             Name = reader.GetString(2),
             Description = reader.GetString(3),
-            Lead = reader.GetString(4)
+            DeliveryModel = reader.GetString(4),
+            Lead = reader.GetString(5)
         };
     }
 
@@ -310,13 +313,14 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         const string sql = """
             UPDATE Projects
-            SET [Name] = @Name, [Description] = @Description, LeadUserId = @LeadUserId, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+            SET [Name] = @Name, [Description] = @Description, LeadUserId = @LeadUserId, DeliveryModel = @DeliveryModel, UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
             WHERE Id = @Id
               AND IsActive = 1
               AND (
                     ISNULL([Name], N'') <> ISNULL(@Name, N'')
                  OR ISNULL([Description], N'') <> ISNULL(@Description, N'')
                  OR ISNULL(LeadUserId, -1) <> ISNULL(@LeadUserId, -1)
+                 OR ISNULL(DeliveryModel, N'') <> ISNULL(@DeliveryModel, N'')
               );
             """;
 
@@ -324,6 +328,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@Name", input.Name.Trim());
         command.Parameters.AddWithValue("@Description", input.Description.Trim());
         command.Parameters.AddWithValue("@LeadUserId", leadUserId);
+        command.Parameters.AddWithValue("@DeliveryModel", NormalizeDeliveryModel(input.DeliveryModel));
         command.Parameters.AddWithValue("@UpdatedBy", by);
         command.Parameters.AddWithValue("@Id", projectId);
         if (await command.ExecuteNonQueryAsync() == 0)
@@ -689,7 +694,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                    i.IssueType, i.Priority, i.Status,
                    CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName,
                    CONCAT(ur.FirstName, ' ', ur.LastName) AS ReporterName,
-                   i.StoryPoints, i.StartDate, i.EndDate, i.CreatedUtc, ISNULL(i.UpdatedUtc, i.CreatedUtc),
+                   i.StoryPoints, i.StartDate, i.EndDate, i.CreatedUtc, ISNULL(i.UpdatedUtc, i.CreatedUtc), p.DeliveryModel,
                    pl.ParentIssueId, parent.IssueKey, parent.Title, parent.IssueType, parent.StartDate, parent.EndDate
             FROM Issues i
             INNER JOIN Projects p ON p.Id = i.ProjectId
@@ -729,12 +734,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             EndDate = reader.IsDBNull(15) ? null : reader.GetDateTime(15),
             CreatedUtc = reader.GetDateTime(16),
             UpdatedUtc = reader.GetDateTime(17),
-            ParentIssueId = reader.IsDBNull(18) ? null : reader.GetInt32(18),
-            ParentIssueKey = reader.IsDBNull(19) ? null : reader.GetString(19),
-            ParentTitle = reader.IsDBNull(20) ? null : reader.GetString(20),
-            ParentIssueType = reader.IsDBNull(21) ? null : reader.GetString(21),
-            ParentStartDate = reader.IsDBNull(22) ? null : reader.GetDateTime(22),
-            ParentEndDate = reader.IsDBNull(23) ? null : reader.GetDateTime(23)
+            ProjectDeliveryModel = reader.GetString(18),
+            ParentIssueId = reader.IsDBNull(19) ? null : reader.GetInt32(19),
+            ParentIssueKey = reader.IsDBNull(20) ? null : reader.GetString(20),
+            ParentTitle = reader.IsDBNull(21) ? null : reader.GetString(21),
+            ParentIssueType = reader.IsDBNull(22) ? null : reader.GetString(22),
+            ParentStartDate = reader.IsDBNull(23) ? null : reader.GetDateTime(23),
+            ParentEndDate = reader.IsDBNull(24) ? null : reader.GetDateTime(24)
         };
 
         await reader.CloseAsync();
@@ -812,6 +818,47 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         return items;
+    }
+
+    public async Task<string?> GetProjectDeliveryModelAsync(int projectId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = "SELECT DeliveryModel FROM Projects WHERE Id = @Id;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", projectId);
+        var result = await command.ExecuteScalarAsync();
+        if (result is null or DBNull)
+        {
+            return null;
+        }
+
+        return Convert.ToString(result);
+    }
+
+    public async Task<int> GetInProgressIssueCountForAssigneeAsync(int projectId, string assigneeDisplayName, int? excludeIssueId = null)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT COUNT(*)
+            FROM Issues i
+            INNER JOIN Users u ON u.Id = i.AssigneeUserId
+            WHERE i.ProjectId = @ProjectId
+              AND i.Status = @Status
+              AND CONCAT(u.FirstName, N' ', u.LastName) = @Assignee
+              AND (@ExcludeIssueId IS NULL OR i.Id <> @ExcludeIssueId);
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        command.Parameters.AddWithValue("@Status", IssueStatusExtensions.InProgress);
+        command.Parameters.AddWithValue("@Assignee", assigneeDisplayName);
+        command.Parameters.Add("@ExcludeIssueId", SqlDbType.Int).Value = excludeIssueId ?? (object)DBNull.Value;
+
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
     public async Task<IReadOnlyList<LookupItem>> GetIssuesForParentLinkAsync(int projectId, string requiredParentIssueType)
@@ -1639,7 +1686,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     private async Task<Dictionary<string, ProjectSummary>> GetProjectSummariesAsync(SqlConnection connection)
     {
         const string sql = """
-            SELECT p.Id, p.[Key], p.[Name], p.[Description],
+            SELECT p.Id, p.[Key], p.[Name], p.[Description], p.DeliveryModel,
                    CONCAT(u.FirstName, ' ', u.LastName) AS LeadName
             FROM Projects p
             INNER JOIN Users u ON u.Id = p.LeadUserId;
@@ -1656,7 +1703,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 Key = reader.GetString(1),
                 Name = reader.GetString(2),
                 Description = reader.GetString(3),
-                Lead = reader.GetString(4)
+                DeliveryModel = reader.GetString(4),
+                Lead = reader.GetString(5)
             };
             result[project.Key] = project;
         }
@@ -1817,15 +1865,36 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     [Name] NVARCHAR(120) NOT NULL,
                     [Description] NVARCHAR(400) NOT NULL,
                     LeadUserId INT NOT NULL,
+                    DeliveryModel NVARCHAR(24) NOT NULL CONSTRAINT DF_Projects_DeliveryModel DEFAULT (N'Kanban'),
                     IsActive BIT NOT NULL CONSTRAINT DF_Projects_IsActive DEFAULT (1),
                     CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Projects_CreatedUtc DEFAULT (SYSUTCDATETIME()),
                     UpdatedUtc DATETIME2(3) NULL,
                     CreatedBy INT NULL,
                     UpdatedBy INT NULL,
+                    CONSTRAINT CK_Projects_DeliveryModel CHECK (DeliveryModel IN (N'Waterfall', N'Scrum', N'Kanban', N'Hybrid', N'Agile')),
                     CONSTRAINT FK_Projects_Users_Lead FOREIGN KEY (LeadUserId) REFERENCES Users(Id),
                     CONSTRAINT FK_Projects_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
                     CONSTRAINT FK_Projects_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
                 );
+            END;
+
+            IF COL_LENGTH(N'Projects', N'DeliveryModel') IS NULL
+            BEGIN
+                EXEC(N'ALTER TABLE Projects ADD DeliveryModel NVARCHAR(24) NULL;');
+                EXEC(N'UPDATE Projects SET DeliveryModel = N''Kanban'' WHERE DeliveryModel IS NULL;');
+                EXEC(N'ALTER TABLE Projects ALTER COLUMN DeliveryModel NVARCHAR(24) NOT NULL;');
+            END;
+
+            IF COL_LENGTH(N'Projects', N'DeliveryModel') IS NOT NULL
+               AND OBJECT_ID(N'DF_Projects_DeliveryModel', N'D') IS NULL
+            BEGIN
+                EXEC(N'ALTER TABLE Projects ADD CONSTRAINT DF_Projects_DeliveryModel DEFAULT (N''Kanban'') FOR DeliveryModel;');
+            END;
+
+            IF COL_LENGTH(N'Projects', N'DeliveryModel') IS NOT NULL
+               AND OBJECT_ID(N'CK_Projects_DeliveryModel', N'C') IS NULL
+            BEGIN
+                EXEC(N'ALTER TABLE Projects ADD CONSTRAINT CK_Projects_DeliveryModel CHECK (DeliveryModel IN (N''Waterfall'', N''Scrum'', N''Kanban'', N''Hybrid'', N''Agile''));');
             END;
 
             IF OBJECT_ID(N'Issues', N'U') IS NULL
@@ -2758,6 +2827,17 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         return Convert.ToInt32(result);
+    }
+
+    private static string NormalizeDeliveryModel(string? deliveryModel)
+    {
+        var token = (deliveryModel ?? string.Empty).Trim();
+        if (DeliveryModelExtensions.AllTokens.Contains(token, StringComparer.Ordinal))
+        {
+            return token;
+        }
+
+        return DeliveryModelExtensions.Kanban;
     }
 
     private async Task<int> EnsureUserByDisplayNameAsync(SqlConnection connection, SqlTransaction? tx, string displayName)

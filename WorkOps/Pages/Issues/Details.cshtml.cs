@@ -29,6 +29,15 @@ public class DetailsModel : PageModel
     public IReadOnlyList<string> IssueTypes => IssueTypeExtensions.AllTokens;
 
     public IReadOnlyList<string> Priorities => IssuePriorityExtensions.AllTokens;
+    public IReadOnlyList<string> DeliveryGuidance =>
+        Issue is null
+            ? DeliveryModelExtensions.GetGuidance(DeliveryModelExtensions.Kanban)
+            : DeliveryModelExtensions.GetGuidance(Issue.ProjectDeliveryModel);
+
+    public string DeliveryStatusPath =>
+        Issue is null
+            ? DeliveryModelExtensions.GetStatusPathLabel(DeliveryModelExtensions.Kanban)
+            : DeliveryModelExtensions.GetStatusPathLabel(Issue.ProjectDeliveryModel);
 
     /// <summary>Display name of the signed-in user (for comment author read-only UI).</summary>
     public string? CommentAuthorDisplay { get; private set; }
@@ -142,6 +151,12 @@ public class DetailsModel : PageModel
 
         try
         {
+            var softWarnings = await CollectSoftWarningsAsync(issueForReporter);
+            if (softWarnings.Count > 0)
+            {
+                TempData.SetInfo(string.Join(" ", softWarnings));
+            }
+
             await _repository.UpdateIssueAsync(id, Edit);
             TempData.SetSuccess("Issue updated successfully.");
         }
@@ -284,4 +299,51 @@ public class DetailsModel : PageModel
 
     private static bool IsInAppUrl(string url, string appBase) =>
         url.Length > 0 && url.StartsWith(appBase, StringComparison.OrdinalIgnoreCase);
+
+    private async Task<List<string>> CollectSoftWarningsAsync(IssueDetails currentIssue)
+    {
+        var warnings = new List<string>();
+        var deliveryModel = currentIssue.ProjectDeliveryModel;
+
+        if (!string.Equals(Edit.Status, currentIssue.Status, StringComparison.Ordinal))
+        {
+            var fromRank = DeliveryModelExtensions.GetStatusRank(currentIssue.Status);
+            var toRank = DeliveryModelExtensions.GetStatusRank(Edit.Status);
+            if (toRank < fromRank)
+            {
+                warnings.Add($"Workflow guidance ({deliveryModel}): status moved backward from {IssueStatusExtensions.ToLabel(currentIssue.Status)} to {IssueStatusExtensions.ToLabel(Edit.Status)}.");
+            }
+        }
+
+        if (string.Equals(deliveryModel, DeliveryModelExtensions.Waterfall, StringComparison.Ordinal) &&
+            !string.Equals(Edit.IssueType, IssueTypeExtensions.Epic, StringComparison.Ordinal) &&
+            (!Edit.StartDate.HasValue || !Edit.EndDate.HasValue))
+        {
+            warnings.Add("Waterfall guidance: set both start and end dates for non-epic items.");
+        }
+
+        if (string.Equals(deliveryModel, DeliveryModelExtensions.Kanban, StringComparison.Ordinal))
+        {
+            var inProgressCount = await _repository.GetInProgressIssueCountForAssigneeAsync(currentIssue.ProjectId, Edit.Assignee, currentIssue.Id);
+            if (string.Equals(Edit.Status, IssueStatusExtensions.InProgress, StringComparison.Ordinal))
+            {
+                inProgressCount++;
+            }
+
+            if (inProgressCount > DeliveryModelExtensions.KanbanWipWarningThreshold)
+            {
+                warnings.Add($"Kanban guidance: assignee WIP is {inProgressCount}, above recommended threshold {DeliveryModelExtensions.KanbanWipWarningThreshold}.");
+            }
+        }
+
+        if ((string.Equals(deliveryModel, DeliveryModelExtensions.Scrum, StringComparison.Ordinal) ||
+             string.Equals(deliveryModel, DeliveryModelExtensions.Kanban, StringComparison.Ordinal)) &&
+            Edit.StoryPoints.HasValue &&
+            Edit.StoryPoints.Value > 8)
+        {
+            warnings.Add($"{deliveryModel} guidance: consider splitting work items larger than 8 story points.");
+        }
+
+        return warnings;
+    }
 }

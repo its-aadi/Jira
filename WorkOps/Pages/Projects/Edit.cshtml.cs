@@ -17,6 +17,8 @@ public class EditModel : PageModel
     [BindProperty]
     public ProjectUpdateInput Input { get; set; } = new();
 
+    public IReadOnlyList<string> DeliveryModels => DeliveryModelExtensions.AllTokens;
+
     public string ProjectKey { get; private set; } = string.Empty;
 
     public int ProjectId { get; private set; }
@@ -35,7 +37,8 @@ public class EditModel : PageModel
         {
             Name = project.Name,
             Description = project.Description,
-            Lead = project.Lead
+            Lead = project.Lead,
+            DeliveryModel = project.DeliveryModel
         };
 
         return Page();
@@ -44,6 +47,11 @@ public class EditModel : PageModel
     public async Task<IActionResult> OnPostAsync(int id)
     {
         ProjectId = id;
+        if (!DeliveryModelExtensions.AllTokens.Contains(Input.DeliveryModel, StringComparer.Ordinal))
+        {
+            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.DeliveryModel)}", "Select a valid delivery model.");
+        }
+
         if (!ModelState.IsValid)
         {
             var p = await _repository.GetProjectForEditAsync(id);

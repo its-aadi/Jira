@@ -20,13 +20,14 @@ else
             <span>/</span>
             <span>@Model.Project.Name</span>
             <span>/</span>
-            <span>Kanban Board</span>
+            <span>@Model.Project.DeliveryModel Board</span>
         </div>
 
         <header class="board-header">
             <div>
                 <h1>Kanban board</h1>
                 <p class="board-subtitle">@Model.Project.Description</p>
+                <p class="page-muted mb-0">Delivery model: @Model.Project.DeliveryModel (@Model.DeliveryStatusPath)</p>
             </div>
             <div class="board-header-actions">
                 <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Issues/Create">Create issue</a>

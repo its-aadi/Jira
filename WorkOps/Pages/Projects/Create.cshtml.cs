@@ -17,12 +17,19 @@ public class CreateModel : PageModel
     [BindProperty]
     public ProjectCreateInput Input { get; set; } = new();
 
+    public IReadOnlyList<string> DeliveryModels => DeliveryModelExtensions.AllTokens;
+
     public void OnGet()
     {
     }
 
     public async Task<IActionResult> OnPostAsync()
     {
+        if (!DeliveryModelExtensions.AllTokens.Contains(Input.DeliveryModel, StringComparer.Ordinal))
+        {
+            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.DeliveryModel)}", "Select a valid delivery model.");
+        }
+
         if (!ModelState.IsValid)
         {
             return Page();

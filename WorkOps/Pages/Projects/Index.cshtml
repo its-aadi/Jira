@@ -35,6 +35,7 @@
                         <th scope="col">Key</th>
                         <th scope="col">Name</th>
                         <th scope="col">Lead</th>
+                        <th scope="col">Model</th>
                         <th scope="col" class="text-end">Open</th>
                         <th scope="col" class="text-end">Done</th>
                         <th scope="col" class="text-end WorkOps-col-actions">Actions</th>
@@ -49,6 +50,7 @@
                             <a class="WorkOps-link-strong" asp-page="/Projects/WorkItems" asp-route-id="@p.Id">@p.Name</a>
                         </td>
                         <td>@p.Lead</td>
+                        <td>@p.DeliveryModel</td>
                         <td class="text-end">@p.OpenIssueCount</td>
                         <td class="text-end">@p.DoneIssueCount</td>
                         <td class="text-end WorkOps-nowrap WorkOps-col-actions">

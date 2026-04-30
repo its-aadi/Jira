@@ -63,6 +63,7 @@ CREATE TABLE dbo.Projects
     [Name]         NVARCHAR(120)     NOT NULL,
     [Description]  NVARCHAR(400)     NOT NULL,
     LeadUserId     INT               NOT NULL,
+    DeliveryModel  NVARCHAR(24)      NOT NULL CONSTRAINT DF_Projects_DeliveryModel DEFAULT (N'Kanban'),
     IsActive       BIT               NOT NULL CONSTRAINT DF_Projects_IsActive DEFAULT (1),
     CreatedUtc     DATETIME2(3)      NOT NULL CONSTRAINT DF_Projects_CreatedUtc DEFAULT (SYSUTCDATETIME()),
     UpdatedUtc     DATETIME2(3)      NOT NULL CONSTRAINT DF_Projects_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
@@ -72,7 +73,8 @@ CREATE TABLE dbo.Projects
     CONSTRAINT UQ_Projects_Key UNIQUE ([Key]),
     CONSTRAINT FK_Projects_Users_LeadUserId FOREIGN KEY (LeadUserId) REFERENCES dbo.Users(Id),
     CONSTRAINT FK_Projects_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES dbo.Users (Id),
-    CONSTRAINT FK_Projects_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES dbo.Users (Id)
+    CONSTRAINT FK_Projects_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES dbo.Users (Id),
+    CONSTRAINT CK_Projects_DeliveryModel CHECK (DeliveryModel IN (N'Waterfall', N'Scrum', N'Kanban', N'Hybrid', N'Agile'))
 );
 GO
 
@@ -494,14 +496,16 @@ GO
 UPDATE u SET u.CreatedBy = u.Id, u.UpdatedBy = u.Id FROM dbo.Users u;
 GO
 
-INSERT INTO dbo.Projects ([Key], [Name], [Description], LeadUserId, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
+INSERT INTO dbo.Projects ([Key], [Name], [Description], LeadUserId, DeliveryModel, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
 VALUES
     (N'PLAT', N'Platform Reliability', N'Shared services, API infrastructure, and release readiness for the platform team.',
+        N'Kanban',
         (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
         (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
         (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
         SYSUTCDATETIME(), SYSUTCDATETIME()),
     (N'GROW', N'Growth Campaign Engine', N'Experiment delivery, onboarding funnel optimization, and campaign tooling for acquisition squads.',
+        N'Scrum',
         (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'noah.kim@seed.local'),
         (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'noah.kim@seed.local'),
         (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'noah.kim@seed.local'),

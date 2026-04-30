@@ -33,6 +33,8 @@ public interface IWorkOpsRepository
 
     Task<IssueDetails?> GetIssueAsync(int issueId);
     Task<IReadOnlyList<LookupItem>> GetProjectLookupAsync();
+    Task<string?> GetProjectDeliveryModelAsync(int projectId);
+    Task<int> GetInProgressIssueCountForAssigneeAsync(int projectId, string assigneeDisplayName, int? excludeIssueId = null);
     Task<int> CreateIssueAsync(IssueCreateInput input);
     Task UpdateIssueStatusAsync(int issueId, string status);
     Task UpdateIssueAsync(int issueId, IssueEditInput input);

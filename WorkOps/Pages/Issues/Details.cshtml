@@ -28,6 +28,7 @@ else
                     <span>@Model.Issue.IssueType</span>
                     <span class="issue-priority @Model.Issue.Priority.ToLowerInvariant()">@Model.Issue.Priority</span>
                     <span>@Model.FormatStatus(Model.Issue.Status)</span>
+                    <span>Model: @Model.Issue.ProjectDeliveryModel</span>
                 </div>
 
                 <div class="issue-summary">@Model.Issue.Summary</div>
@@ -36,6 +37,7 @@ else
                 <div class="create-form-card issue-edit-card">
                     <h2 class="issue-form-title">Edit details</h2>
                     <p class="page-muted">Update only the fields that need changes. Reporter is read-only.</p>
+                    <p class="page-muted mb-2">Recommended path: @Model.DeliveryStatusPath</p>
 
                     <form method="post" asp-page-handler="Edit" class="mt-4 issue-edit-form">
                         <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
@@ -204,6 +206,11 @@ else
                 </div>
 
                 <div class="side-section">
+                    <label class="side-label">Delivery model</label>
+                    <div class="side-value">@Model.Issue.ProjectDeliveryModel</div>
+                </div>
+
+                <div class="side-section">
                     <label class="side-label">Story points</label>
                     <div class="side-value">@(Model.Issue.StoryPoints?.ToString() ?? "Not set")</div>
                 </div>
@@ -216,6 +223,16 @@ else
                 <div class="side-section">
                     <label class="side-label">End date</label>
                     <div class="side-value">@(Model.Issue.EndDate?.ToString("dd MMM yyyy") ?? "Not set")</div>
+                </div>
+
+                <div class="side-section">
+                    <label class="side-label">Workflow guidance</label>
+                    <div class="side-value">
+                        @foreach (var hint in Model.DeliveryGuidance)
+                        {
+                            <div>@hint</div>
+                        }
+                    </div>
                 </div>
 
                 <div class="side-dates">
