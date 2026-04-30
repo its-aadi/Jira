@@ -34,13 +34,17 @@ public class WorkItemsModel : PageModel
 
     public IReadOnlyList<IssueSummary> Issues { get; private set; } = Array.Empty<IssueSummary>();
 
-    public IReadOnlyList<string> StatusOptions => IssueStatusExtensions.AllTokens;
+    public ProjectWorkflowConfig Workflow { get; private set; } = ProjectWorkflowConfig.CreateDefault();
+
+    public IReadOnlyList<string> StatusOptions { get; private set; } = IssueStatusExtensions.AllTokens;
 
     public IReadOnlyList<string> TypeOptions => IssueTypeExtensions.AllTokens;
 
     public IReadOnlyList<string> PriorityOptions => IssuePriorityExtensions.AllTokens;
 
-    public string FormatStatus(string s) => IssueStatusExtensions.ToLabel(s);
+    public string FormatStatus(string s) =>
+        Workflow.Statuses.FirstOrDefault(x => string.Equals(x.Key, s, StringComparison.OrdinalIgnoreCase))?.Label
+        ?? IssueStatusExtensions.ToLabel(s);
 
     public async Task<IActionResult> OnGetAsync(int id)
     {
@@ -51,6 +55,9 @@ public class WorkItemsModel : PageModel
         }
 
         Project = project;
+        Workflow = await _repository.GetProjectWorkflowAsync(id);
+        StatusOptions = Workflow.Statuses.Select(s => s.Key).ToList();
+
         var filter = new ProjectWorkItemFilter
         {
             Search = Search,
@@ -80,6 +87,8 @@ public class WorkItemsModel : PageModel
             Assignee = Assignee
         };
         var issues = await _repository.GetProjectWorkItemsAsync(id, filter);
+        var workflow = await _repository.GetProjectWorkflowAsync(id);
+        var statusLabels = workflow.Statuses.ToDictionary(s => s.Key, s => s.Label, StringComparer.OrdinalIgnoreCase);
 
         const int colCount = 8;
         const string sheetName = "Work items";
@@ -123,7 +132,7 @@ public class WorkItemsModel : PageModel
             ws.Cell(r, 2).SetValue(i.IssueKey);
             ws.Cell(r, 3).SetValue(i.IssueType);
             ws.Cell(r, 4).SetValue(i.Title);
-            ws.Cell(r, 5).SetValue(IssueStatusExtensions.ToLabel(i.Status));
+            ws.Cell(r, 5).SetValue(statusLabels.TryGetValue(i.Status, out var label) ? label : IssueStatusExtensions.ToLabel(i.Status));
             ws.Cell(r, 6).SetValue(i.Priority);
             ws.Cell(r, 7).SetValue(i.Assignee ?? string.Empty);
             var updated = i.UpdatedUtc;

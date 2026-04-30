@@ -15,6 +15,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 {
     private const string MentionSourceIssueDescription = "IssueDescription";
     private const string MentionSourceComment = "Comment";
+    private static readonly JsonSerializerOptions WorkflowJsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly string _connectionString;
     private readonly ILogger<SqlWorkOpsRepository> _logger;
@@ -227,12 +228,27 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             issues = issues.Where(x => x.AssigneeUserId == onlyAssignee).ToList();
         }
 
-        project.Columns.AddRange(IssueStatusExtensions.AllTokens.Select(token => new BoardColumn
+        var workflow = await GetProjectWorkflowAsync(projectId);
+        var workflowKeys = workflow.Statuses.Select(s => s.Key).ToList();
+        var workflowKeySet = workflowKeys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Columns follow the stored workflow order. Any stray statuses already present on issues are appended.
+        var extraKeys = issues
+            .Select(i => i.Status)
+            .Where(s => !string.IsNullOrWhiteSpace(s) && !workflowKeySet.Contains(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var orderedKeys = workflowKeys.Concat(extraKeys).ToList();
+        project.Columns.AddRange(orderedKeys.Select(token => new BoardColumn
         {
             Status = token,
-            Issues = issues.Where(x => x.Status == token).ToList()
+            Issues = issues.Where(x => string.Equals(x.Status, token, StringComparison.OrdinalIgnoreCase)).ToList()
         }));
-        project.Backlog.AddRange(issues.Where(x => x.Status == IssueStatusExtensions.Backlog));
+
+        var backlogKey = orderedKeys.FirstOrDefault() ?? IssueStatusExtensions.Backlog;
+        project.Backlog.AddRange(issues.Where(x => string.Equals(x.Status, backlogKey, StringComparison.OrdinalIgnoreCase)));
         return project;
     }
 
@@ -349,6 +365,72 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             filter.IssueType,
             filter.Priority,
             filter.Assignee);
+    }
+
+    public async Task<ProjectWorkflowConfig> GetProjectWorkflowAsync(int projectId)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string projectExistsSql = "SELECT COUNT(*) FROM Projects WHERE Id = @Id AND IsActive = 1;";
+        await using var existsCmd = new SqlCommand(projectExistsSql, connection);
+        existsCmd.Parameters.AddWithValue("@Id", projectId);
+        if (Convert.ToInt32(await existsCmd.ExecuteScalarAsync()) == 0)
+        {
+            throw new InvalidOperationException("Project was not found.");
+        }
+
+        const string sql = "SELECT WorkflowJson FROM ProjectWorkflows WHERE ProjectId = @ProjectId;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        var raw = await command.ExecuteScalarAsync() as string;
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return ProjectWorkflowConfig.CreateDefault();
+        }
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<ProjectWorkflowConfig>(raw, WorkflowJsonOptions);
+            return NormalizeWorkflowConfig(parsed);
+        }
+        catch
+        {
+            return ProjectWorkflowConfig.CreateDefault();
+        }
+    }
+
+    public async Task SaveProjectWorkflowAsync(int projectId, ProjectWorkflowConfig config)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+
+        var normalized = NormalizeWorkflowConfig(config);
+        var serialized = JsonSerializer.Serialize(normalized, WorkflowJsonOptions);
+        var by = (object?)GetActorUserId() ?? DBNull.Value;
+
+        const string upsertSql = """
+            MERGE ProjectWorkflows AS target
+            USING (SELECT @ProjectId AS ProjectId) AS source
+            ON target.ProjectId = source.ProjectId
+            WHEN MATCHED THEN
+                UPDATE SET
+                    WorkflowJson = @WorkflowJson,
+                    UpdatedUtc = SYSUTCDATETIME(),
+                    UpdatedBy = @UpdatedBy
+            WHEN NOT MATCHED THEN
+                INSERT (ProjectId, WorkflowJson, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                VALUES (@ProjectId, @WorkflowJson, SYSUTCDATETIME(), NULL, @CreatedBy, NULL);
+            """;
+
+        await using var command = new SqlCommand(upsertSql, connection);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        command.Parameters.AddWithValue("@WorkflowJson", serialized);
+        command.Parameters.AddWithValue("@CreatedBy", by);
+        command.Parameters.AddWithValue("@UpdatedBy", by);
+        await command.ExecuteNonQueryAsync();
     }
 
     public async Task CreateUserAsync(UserCreateInput input)
@@ -1897,6 +1979,24 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 EXEC(N'ALTER TABLE Projects ADD CONSTRAINT CK_Projects_DeliveryModel CHECK (DeliveryModel IN (N''Waterfall'', N''Scrum'', N''Kanban'', N''Hybrid'', N''Agile''));');
             END;
 
+            IF OBJECT_ID(N'ProjectWorkflows', N'U') IS NULL
+            BEGIN
+                CREATE TABLE ProjectWorkflows
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    ProjectId INT NOT NULL,
+                    WorkflowJson NVARCHAR(MAX) NOT NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_ProjectWorkflows_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT UX_ProjectWorkflows_Project UNIQUE (ProjectId),
+                    CONSTRAINT FK_ProjectWorkflows_Projects FOREIGN KEY (ProjectId) REFERENCES Projects(Id) ON DELETE CASCADE,
+                    CONSTRAINT FK_ProjectWorkflows_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_ProjectWorkflows_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+            END;
+
             IF OBJECT_ID(N'Issues', N'U') IS NULL
             BEGIN
                 CREATE TABLE Issues
@@ -2827,6 +2927,97 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         return Convert.ToInt32(result);
+    }
+
+    private static ProjectWorkflowConfig NormalizeWorkflowConfig(ProjectWorkflowConfig? config)
+    {
+        var fallback = ProjectWorkflowConfig.CreateDefault();
+        if (config is null)
+        {
+            return fallback;
+        }
+
+        static int? NormalizePos(int? value)
+        {
+            if (!value.HasValue)
+            {
+                return null;
+            }
+
+            // Keep designer coordinates within a reasonable range to avoid runaway layouts.
+            if (value.Value < 0 || value.Value > 6000)
+            {
+                return null;
+            }
+
+            return value.Value;
+        }
+
+        var statuses = config.Statuses
+            .Where(s => !string.IsNullOrWhiteSpace(s.Key) && !string.IsNullOrWhiteSpace(s.Label))
+            .Select(s => new WorkflowStatusNode
+            {
+                Key = s.Key.Trim(),
+                Label = s.Label.Trim(),
+                Category = string.IsNullOrWhiteSpace(s.Category) ? "todo" : s.Category.Trim().ToLowerInvariant(),
+                X = NormalizePos(s.X),
+                Y = NormalizePos(s.Y)
+            })
+            .GroupBy(s => s.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .Take(20)
+            .ToList();
+
+        if (statuses.Count < 2)
+        {
+            statuses = fallback.Statuses;
+        }
+
+        var statusKeys = statuses.Select(s => s.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var transitions = config.Transitions
+            .Where(t =>
+                !string.IsNullOrWhiteSpace(t.Id) &&
+                !string.IsNullOrWhiteSpace(t.Name) &&
+                !string.IsNullOrWhiteSpace(t.FromStatusKey) &&
+                !string.IsNullOrWhiteSpace(t.ToStatusKey))
+            .Select(t => new WorkflowTransitionEdge
+            {
+                Id = t.Id.Trim(),
+                Name = t.Name.Trim(),
+                FromStatusKey = t.FromStatusKey.Trim(),
+                ToStatusKey = t.ToStatusKey.Trim(),
+                RulesSummary = string.IsNullOrWhiteSpace(t.RulesSummary) ? null : t.RulesSummary.Trim()
+            })
+            .Where(t => statusKeys.Contains(t.FromStatusKey) && statusKeys.Contains(t.ToStatusKey))
+            .GroupBy(t => t.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .Take(50)
+            .ToList();
+
+        if (transitions.Count == 0)
+        {
+            transitions = fallback.Transitions;
+        }
+
+        // Ensure every status has a layout coordinate so the designer can always render nodes.
+        for (var index = 0; index < statuses.Count; index++)
+        {
+            if (statuses[index].X.HasValue && statuses[index].Y.HasValue)
+            {
+                continue;
+            }
+
+            var x = 120 + (index * 240);
+            var y = 180 + ((index / 4) * 180);
+            statuses[index].X ??= x;
+            statuses[index].Y ??= y;
+        }
+
+        return new ProjectWorkflowConfig
+        {
+            Statuses = statuses,
+            Transitions = transitions
+        };
     }
 
     private static string NormalizeDeliveryModel(string? deliveryModel)

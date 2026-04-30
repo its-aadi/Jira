@@ -32,6 +32,7 @@ public class IndexModel : PageModel
     public bool RecentOnly { get; set; }
 
     public ProjectBoard? Project { get; private set; }
+    public ProjectWorkflowConfig Workflow { get; private set; } = ProjectWorkflowConfig.CreateDefault();
 
     public IReadOnlyList<BoardColumn> FilteredColumns { get; private set; } = [];
 
@@ -54,6 +55,8 @@ public class IndexModel : PageModel
         {
             return NotFound();
         }
+
+        Workflow = await _repository.GetProjectWorkflowAsync(ProjectId);
 
         Assignees = Project.Columns
             .SelectMany(column => column.Issues)
@@ -81,11 +84,11 @@ public class IndexModel : PageModel
                 issue.UpdatedUtc >= DateTime.UtcNow.AddDays(-3))
             .ToList();
 
-        FilteredColumns = IssueStatusExtensions.AllTokens
-            .Select(status => new BoardColumn
+        FilteredColumns = Project.Columns
+            .Select(column => new BoardColumn
             {
-                Status = status,
-                Issues = filteredIssues.Where(issue => issue.Status == status).ToList()
+                Status = column.Status,
+                Issues = filteredIssues.Where(issue => string.Equals(issue.Status, column.Status, StringComparison.OrdinalIgnoreCase)).ToList()
             })
             .ToList();
 
@@ -94,7 +97,17 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostMoveIssueAsync(int issueId, string toStatus)
     {
-        if (!IssueStatusExtensions.AllTokens.Contains(toStatus, StringComparer.Ordinal))
+        var board = await _repository.GetProjectBoardAsync(ProjectId);
+        if (board is null)
+        {
+            return NotFound();
+        }
+
+        var allowedStatuses = board.Columns
+            .Select(c => c.Status)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!allowedStatuses.Contains(toStatus))
         {
             return BadRequest();
         }
@@ -110,7 +123,9 @@ public class IndexModel : PageModel
         return RedirectToPage(new { ProjectId, Search, Assignee, OnlyMyIssues, RecentOnly });
     }
 
-    public string FormatStatus(string status) => IssueStatusExtensions.ToLabel(status);
+    public string FormatStatus(string status) =>
+        Workflow.Statuses.FirstOrDefault(s => string.Equals(s.Key, status, StringComparison.OrdinalIgnoreCase))?.Label
+        ?? IssueStatusExtensions.ToLabel(status);
 
     public string GetInitials(string fullName)
     {

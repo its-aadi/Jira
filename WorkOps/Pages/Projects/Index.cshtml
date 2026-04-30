@@ -54,6 +54,7 @@
                         <td class="text-end">@p.OpenIssueCount</td>
                         <td class="text-end">@p.DoneIssueCount</td>
                         <td class="text-end WorkOps-nowrap WorkOps-col-actions">
+                            <a class="WorkOps-button WorkOps-button-empty WorkOps-button-xs" asp-page="/Projects/Workflow" asp-route-id="@p.Id">Workflow</a>
                             <a class="WorkOps-button WorkOps-button-empty WorkOps-button-xs" asp-page="/Projects/Edit" asp-route-id="@p.Id">Edit</a>
                         </td>
                     </tr>

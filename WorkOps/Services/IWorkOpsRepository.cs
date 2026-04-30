@@ -12,6 +12,8 @@ public interface IWorkOpsRepository
     Task<ProjectForEdit?> GetProjectForEditAsync(int projectId);
     Task UpdateProjectAsync(int projectId, ProjectUpdateInput input);
     Task<IReadOnlyList<IssueSummary>> GetProjectWorkItemsAsync(int projectId, ProjectWorkItemFilter filter);
+    Task<ProjectWorkflowConfig> GetProjectWorkflowAsync(int projectId);
+    Task SaveProjectWorkflowAsync(int projectId, ProjectWorkflowConfig config);
     Task CreateUserAsync(UserCreateInput input);
     Task<bool> ValidateUserCredentialsAsync(string email, string password);
     /// <summary>Returns the user id for a matching email, or null if not found.</summary>

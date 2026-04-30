@@ -72,3 +72,5 @@ $RECYCLE.BIN/
 .env
 .env.*
 !.env.example
+/.nuget_packages
+/.dotnet_cli

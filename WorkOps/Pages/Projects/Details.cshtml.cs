@@ -15,6 +15,7 @@ public class DetailsModel : PageModel
     }
 
     public ProjectBoard? Project { get; private set; }
+    public ProjectWorkflowConfig Workflow { get; private set; } = ProjectWorkflowConfig.CreateDefault();
 
     [BindProperty(SupportsGet = true)]
     public string? Search { get; set; }
@@ -38,6 +39,8 @@ public class DetailsModel : PageModel
             return NotFound();
         }
 
+        Workflow = await _repository.GetProjectWorkflowAsync(id);
+
         Assignees = Project.Columns
             .SelectMany(column => column.Issues)
             .Select(issue => issue.Assignee)
@@ -58,11 +61,11 @@ public class DetailsModel : PageModel
                 string.Equals(issue.Assignee, Assignee, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        FilteredColumns = IssueStatusExtensions.AllTokens
-            .Select(status => new BoardColumn
+        FilteredColumns = Project.Columns
+            .Select(column => new BoardColumn
             {
-                Status = status,
-                Issues = filteredIssues.Where(issue => issue.Status == status).ToList()
+                Status = column.Status,
+                Issues = filteredIssues.Where(issue => string.Equals(issue.Status, column.Status, StringComparison.OrdinalIgnoreCase)).ToList()
             })
             .ToList();
 
@@ -79,7 +82,17 @@ public class DetailsModel : PageModel
         Search = search;
         Assignee = assignee;
 
-        if (!IssueStatusExtensions.AllTokens.Contains(toStatus, StringComparer.Ordinal))
+        var board = await _repository.GetProjectBoardAsync(id);
+        if (board is null)
+        {
+            return NotFound();
+        }
+
+        var allowedStatuses = board.Columns
+            .Select(c => c.Status)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!allowedStatuses.Contains(toStatus))
         {
             return BadRequest();
         }
@@ -99,7 +112,9 @@ public class DetailsModel : PageModel
         return RedirectToPage(new { id, Search, Assignee });
     }
 
-    public string FormatStatus(string status) => IssueStatusExtensions.ToLabel(status);
+    public string FormatStatus(string status) =>
+        Workflow.Statuses.FirstOrDefault(s => string.Equals(s.Key, status, StringComparison.OrdinalIgnoreCase))?.Label
+        ?? IssueStatusExtensions.ToLabel(status);
 
     public string GetInitials(string fullName)
     {

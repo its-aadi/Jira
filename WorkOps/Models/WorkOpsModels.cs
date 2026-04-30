@@ -205,6 +205,66 @@ public sealed class ProjectForEdit
     public string DeliveryModel { get; init; } = DeliveryModelExtensions.Kanban;
 }
 
+public sealed class ProjectWorkflowConfig
+{
+    public List<WorkflowStatusNode> Statuses { get; init; } = [];
+    public List<WorkflowTransitionEdge> Transitions { get; init; } = [];
+
+    public static ProjectWorkflowConfig CreateDefault() => new()
+    {
+        Statuses =
+        [
+            new WorkflowStatusNode { Key = IssueStatusExtensions.Backlog, Label = "To do", Category = "todo", X = 120, Y = 160 },
+            new WorkflowStatusNode { Key = IssueStatusExtensions.InProgress, Label = "In progress", Category = "in-progress", X = 380, Y = 160 },
+            new WorkflowStatusNode { Key = IssueStatusExtensions.InReview, Label = "In review", Category = "in-progress", X = 640, Y = 160 },
+            new WorkflowStatusNode { Key = IssueStatusExtensions.Done, Label = "Done", Category = "done", X = 900, Y = 160 }
+        ],
+        Transitions =
+        [
+            new WorkflowTransitionEdge { Id = "backlog-inprogress", Name = "Start work", FromStatusKey = IssueStatusExtensions.Backlog, ToStatusKey = IssueStatusExtensions.InProgress },
+            new WorkflowTransitionEdge { Id = "inprogress-inreview", Name = "Send for review", FromStatusKey = IssueStatusExtensions.InProgress, ToStatusKey = IssueStatusExtensions.InReview },
+            new WorkflowTransitionEdge { Id = "inreview-done", Name = "Approve", FromStatusKey = IssueStatusExtensions.InReview, ToStatusKey = IssueStatusExtensions.Done },
+            new WorkflowTransitionEdge { Id = "inreview-inprogress", Name = "Request changes", FromStatusKey = IssueStatusExtensions.InReview, ToStatusKey = IssueStatusExtensions.InProgress }
+        ]
+    };
+}
+
+public sealed class WorkflowStatusNode
+{
+    [Required, StringLength(48, MinimumLength = 2)]
+    public string Key { get; set; } = string.Empty;
+
+    [Required, StringLength(80, MinimumLength = 2)]
+    public string Label { get; set; } = string.Empty;
+
+    [StringLength(24)]
+    public string Category { get; set; } = "todo";
+
+    /// <summary>Optional designer X coordinate (pixels) for the workflow canvas.</summary>
+    public int? X { get; set; }
+
+    /// <summary>Optional designer Y coordinate (pixels) for the workflow canvas.</summary>
+    public int? Y { get; set; }
+}
+
+public sealed class WorkflowTransitionEdge
+{
+    [Required, StringLength(64, MinimumLength = 2)]
+    public string Id { get; set; } = string.Empty;
+
+    [Required, StringLength(100, MinimumLength = 2)]
+    public string Name { get; set; } = string.Empty;
+
+    [Required, StringLength(48, MinimumLength = 2)]
+    public string FromStatusKey { get; set; } = string.Empty;
+
+    [Required, StringLength(48, MinimumLength = 2)]
+    public string ToStatusKey { get; set; } = string.Empty;
+
+    [StringLength(120)]
+    public string? RulesSummary { get; set; }
+}
+
 /// <summary>Update payload for an existing project (key cannot be changed).</summary>
 public sealed class ProjectUpdateInput
 {

@@ -1,0 +1,110 @@
+@page "{id:int}"
+@model WorkOps.Pages.Projects.WorkflowModel
+@{
+    ViewData["Title"] = Model.Project is null ? "Workflow" : $"{Model.Project.Name} Workflow";
+    ViewData["LeftNav"] = "projectList";
+}
+
+@if (Model.Project is null)
+{
+    <section class="project-page">
+        <h1>Project not found</h1>
+    </section>
+}
+else
+{
+    <section class="project-page workflow-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Projects/Index">Projects</a>
+            <span>/</span>
+            <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
+            <span>/</span>
+            <span>Workflow</span>
+        </div>
+
+        <header class="page-title-row">
+            <div>
+                <h1>Workflow Designer</h1>
+                <p class="page-muted">Define statuses and transitions for <strong>@Model.Project.Name</strong>. These rules are saved per project.</p>
+            </div>
+            <div class="page-actions">
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">Back to project</a>
+            </div>
+        </header>
+
+        <form method="post" asp-page-handler="Save" asp-route-id="@Model.Project.Id" class="workflow-builder" id="workflowBuilderForm">
+            <input asp-for="WorkflowJson" type="hidden" id="WorkflowJsonInput" />
+            <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+            <div class="workflow-frame-header">
+                <div class="workflow-frame-title">
+                    <span class="workflow-frame-close" aria-hidden="true">&times;</span>
+                    <div>
+                        <h2>@Model.Project.Name workflow</h2>
+                        <p>Used in 1 project</p>
+                    </div>
+                </div>
+                <div class="workflow-frame-actions">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Update workflow</button>
+                    <button type="button" class="WorkOps-button WorkOps-button-secondary" data-workflow-action="discard">Discard changes</button>
+                </div>
+            </div>
+
+            <div class="workflow-toolbar workflow-toolbar--iconic">
+                <button type="button" class="WorkOps-button WorkOps-button-secondary" data-workflow-action="add-status">+ Status</button>
+                <button type="button" class="WorkOps-button WorkOps-button-secondary" data-workflow-action="add-transition">&#8599; Transition</button>
+                <button type="button" class="WorkOps-button WorkOps-button-secondary" data-workflow-action="reset-default">&#8634; Reset</button>
+                <div class="workflow-toolbar-spacer"></div>
+                <span class="workflow-toolbar-hint">Drag statuses to rearrange. Click a status or transition to edit.</span>
+            </div>
+
+            <div class="workflow-editor-shell"
+                 id="WorkflowBuilderRoot"
+                 data-initial='@Model.WorkflowJson'>
+                <section class="workflow-diagram-panel">
+                    <div class="workflow-graph-canvas" id="WorkflowGraphCanvas"></div>
+                </section>
+                <aside class="workflow-details-panel">
+                    <h2>Details</h2>
+                    <p class="page-muted mt-0">Edit the selected status or transition. Changes save per project.</p>
+                    <div id="WorkflowSelectionEmpty" class="page-muted">Select a status or transition to edit.</div>
+
+                    <div id="WorkflowStatusEditor" class="workflow-transition-editor" hidden>
+                        <label for="StatusLabelInput" class="side-label">Status name</label>
+                        <input id="StatusLabelInput" type="text" maxlength="80" />
+
+                        <label for="StatusCategorySelect" class="side-label mt-2">Category</label>
+                        <select id="StatusCategorySelect" class="WorkOps-select">
+                            <option value="todo">To do</option>
+                            <option value="in-progress">In progress</option>
+                            <option value="done">Done</option>
+                        </select>
+
+                        <div class="workflow-editor-actions">
+                            <button type="button" class="WorkOps-button WorkOps-button-secondary" data-workflow-action="delete-status">Delete status</button>
+                        </div>
+                    </div>
+                    <div id="WorkflowTransitionEditor" class="workflow-transition-editor" hidden>
+                        <label for="TransitionNameInput" class="side-label">Name</label>
+                        <input id="TransitionNameInput" type="text" maxlength="100" />
+
+                        <label for="TransitionRuleInput" class="side-label mt-2">Rules</label>
+                        <textarea id="TransitionRuleInput" rows="6" maxlength="120" placeholder="Example: Only lead or assignee can move to Done"></textarea>
+
+                        <div class="workflow-rules-list" id="WorkflowRulesList"></div>
+
+                        <div class="workflow-editor-actions">
+                            <button type="button" class="WorkOps-button WorkOps-button-secondary" data-workflow-action="delete-transition">Delete transition</button>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+        </form>
+    </section>
+}
+
+@section Scripts
+{
+    <partial name="_ValidationScriptsPartial" />
+    <script src="~/js/project-workflow-builder.js" asp-append-version="true"></script>
+}

@@ -29,6 +29,7 @@ else
             <div class="page-actions">
                 <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>
                 <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Index" asp-route-projectid="@Model.Project.Id">Open board</a>
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Workflow" asp-route-id="@Model.Project.Id">Workflow</a>
             </div>
         </header>
         <div class="project-overview-details" role="list">

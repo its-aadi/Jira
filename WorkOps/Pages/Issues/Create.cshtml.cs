@@ -30,7 +30,8 @@ public class CreateModel : PageModel
 
     public IReadOnlyList<string> IssueTypes => IssueTypeExtensions.AllTokens;
     public IReadOnlyList<string> Priorities => IssuePriorityExtensions.AllTokens;
-    public IReadOnlyList<string> Statuses => IssueStatusExtensions.AllTokens;
+    public ProjectWorkflowConfig Workflow { get; private set; } = ProjectWorkflowConfig.CreateDefault();
+    public IReadOnlyList<string> Statuses { get; private set; } = IssueStatusExtensions.AllTokens;
     public string SelectedDeliveryModel { get; private set; } = DeliveryModelExtensions.Kanban;
     public IReadOnlyList<string> DeliveryGuidance => DeliveryModelExtensions.GetGuidance(SelectedDeliveryModel);
     public string DeliveryStatusPath => DeliveryModelExtensions.GetStatusPathLabel(SelectedDeliveryModel);
@@ -80,6 +81,7 @@ public class CreateModel : PageModel
         await LoadParentLinkOptionsAsync();
         await SetReporterDisplayAsync();
         await LoadDeliveryModelAsync();
+        await LoadWorkflowAsync();
     }
 
     public async Task<IActionResult> OnPostAsync()
@@ -117,6 +119,12 @@ public class CreateModel : PageModel
         await LoadParentLinkOptionsAsync();
         await SetReporterDisplayAsync();
         await LoadDeliveryModelAsync();
+        await LoadWorkflowAsync();
+
+        if (!Statuses.Contains(Input.Status, StringComparer.OrdinalIgnoreCase))
+        {
+            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.Status)}", "Invalid status for this project's workflow.");
+        }
 
         if ((Input.Description?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Input.MentionedUserIdsCsv))
         {
@@ -157,7 +165,9 @@ public class CreateModel : PageModel
         return RedirectToPage("/Issues/Details", new { id = issueId });
     }
 
-    public string FormatStatus(string status) => IssueStatusExtensions.ToLabel(status);
+    public string FormatStatus(string status) =>
+        Workflow.Statuses.FirstOrDefault(s => string.Equals(s.Key, status, StringComparison.OrdinalIgnoreCase))?.Label
+        ?? IssueStatusExtensions.ToLabel(status);
 
     private async Task SetReporterDisplayAsync()
     {
@@ -253,6 +263,28 @@ public class CreateModel : PageModel
 
         SelectedDeliveryModel = await _repository.GetProjectDeliveryModelAsync(Input.ProjectId)
             ?? DeliveryModelExtensions.Kanban;
+    }
+
+    private async Task LoadWorkflowAsync()
+    {
+        if (Input.ProjectId <= 0)
+        {
+            Workflow = ProjectWorkflowConfig.CreateDefault();
+            Statuses = Workflow.Statuses.Select(s => s.Key).ToList();
+            if (string.IsNullOrWhiteSpace(Input.Status))
+            {
+                Input.Status = Statuses.FirstOrDefault() ?? IssueStatusExtensions.Backlog;
+            }
+            return;
+        }
+
+        Workflow = await _repository.GetProjectWorkflowAsync(Input.ProjectId);
+        Statuses = Workflow.Statuses.Select(s => s.Key).ToList();
+
+        if (string.IsNullOrWhiteSpace(Input.Status) || !Statuses.Contains(Input.Status, StringComparer.OrdinalIgnoreCase))
+        {
+            Input.Status = Statuses.FirstOrDefault() ?? IssueStatusExtensions.Backlog;
+        }
     }
 
     private async Task<List<string>> CollectSoftWarningsAsync()

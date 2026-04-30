@@ -17,6 +17,7 @@ public class DetailsModel : PageModel
     }
 
     public IssueDetails? Issue { get; private set; }
+    public ProjectWorkflowConfig Workflow { get; private set; } = ProjectWorkflowConfig.CreateDefault();
 
     [BindProperty]
     public CommentInput Comment { get; set; } = new();
@@ -24,7 +25,7 @@ public class DetailsModel : PageModel
     [BindProperty]
     public IssueEditInput Edit { get; set; } = new();
 
-    public IReadOnlyList<string> Statuses => IssueStatusExtensions.AllTokens;
+    public IReadOnlyList<string> Statuses { get; private set; } = IssueStatusExtensions.AllTokens;
 
     public IReadOnlyList<string> IssueTypes => IssueTypeExtensions.AllTokens;
 
@@ -115,6 +116,9 @@ public class DetailsModel : PageModel
             return NotFound();
         }
 
+        Workflow = await _repository.GetProjectWorkflowAsync(issueForReporter.ProjectId);
+        Statuses = Workflow.Statuses.Select(s => s.Key).ToList();
+
         Edit.Reporter = issueForReporter.Reporter;
         // Reporter is read-only/server-assigned on edit; clear binder state for Reporter and re-validate Edit.
         var reporterKey = $"{nameof(Edit)}.{nameof(Edit.Reporter)}";
@@ -132,9 +136,9 @@ public class DetailsModel : PageModel
             ModelState.AddModelError($"{nameof(Edit)}.{nameof(Edit.Priority)}", "Invalid priority.");
         }
 
-        if (!IssueStatusExtensions.AllTokens.Contains(Edit.Status, StringComparer.Ordinal))
+        if (!Statuses.Contains(Edit.Status, StringComparer.OrdinalIgnoreCase))
         {
-            ModelState.AddModelError($"{nameof(Edit)}.{nameof(Edit.Status)}", "Invalid status.");
+            ModelState.AddModelError($"{nameof(Edit)}.{nameof(Edit.Status)}", "Invalid status for this project's workflow.");
         }
 
         if ((Edit.Description?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Edit.MentionedUserIdsCsv))
@@ -170,7 +174,9 @@ public class DetailsModel : PageModel
         return RedirectToPage(new { id });
     }
 
-    public string FormatStatus(string status) => IssueStatusExtensions.ToLabel(status);
+    public string FormatStatus(string status) =>
+        Workflow.Statuses.FirstOrDefault(s => string.Equals(s.Key, status, StringComparison.OrdinalIgnoreCase))?.Label
+        ?? IssueStatusExtensions.ToLabel(status);
 
     private async Task<IActionResult> LoadIssueOrNotFoundAsync(int id, bool preserveEditFromBinding)
     {
@@ -179,6 +185,9 @@ public class DetailsModel : PageModel
         {
             return NotFound();
         }
+
+        Workflow = await _repository.GetProjectWorkflowAsync(Issue.ProjectId);
+        Statuses = Workflow.Statuses.Select(s => s.Key).ToList();
 
         var email = User.FindFirstValue(ClaimTypes.Email);
         CommentAuthorDisplay = string.IsNullOrEmpty(email)
