@@ -1,8 +1,10 @@
 @page "{id:int}"
 @model WorkOps.Pages.Projects.WorkItemsModel
+@using WorkOps.Services
 @{
     ViewData["Title"] = Model.Project is null ? "Work items" : Model.Project.Name;
     ViewData["LeftNav"] = "projectList";
+    var canEditWorkItems = User.CanEditWorkItems();
 }
 
 @if (Model.Project is null)
@@ -30,7 +32,10 @@ else
             <div class="board-header-actions d-flex gap-2 flex-wrap align-items-center">
                 <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Index">Back to projects</a>
                 <a class="WorkOps-button WorkOps-button-secondary" href="@Url.Page("/Projects/WorkItems", "Export", new { id = Model.Project!.Id, Search = Model.Search, Status = Model.Status, IssueType = Model.IssueType, Priority = Model.Priority, Assignee = Model.Assignee })">Export to Excel</a>
-                <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>
+                @if (canEditWorkItems)
+                {
+                    <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>
+                }
             </div>
         </header>
 

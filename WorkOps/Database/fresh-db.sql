@@ -35,6 +35,37 @@ IF OBJECT_ID(N'dbo.UserSessions', N'U') IS NOT NULL DROP TABLE dbo.UserSessions;
 IF OBJECT_ID(N'dbo.Issues', N'U') IS NOT NULL DROP TABLE dbo.Issues;
 IF OBJECT_ID(N'dbo.Projects', N'U') IS NOT NULL DROP TABLE dbo.Projects;
 IF OBJECT_ID(N'dbo.Users', N'U') IS NOT NULL DROP TABLE dbo.Users;
+IF OBJECT_ID(N'dbo.RolePermissions', N'U') IS NOT NULL DROP TABLE dbo.RolePermissions;
+IF OBJECT_ID(N'dbo.Permissions', N'U') IS NOT NULL DROP TABLE dbo.Permissions;
+IF OBJECT_ID(N'dbo.Roles', N'U') IS NOT NULL DROP TABLE dbo.Roles;
+GO
+
+CREATE TABLE dbo.Roles
+(
+    [Code]        NVARCHAR(20)      NOT NULL,
+    [Name]        NVARCHAR(100)     NOT NULL,
+    [Description] NVARCHAR(400)     NULL,
+    IsSystemRole  BIT               NOT NULL CONSTRAINT DF_Roles_IsSystemRole DEFAULT (1),
+    CONSTRAINT PK_Roles PRIMARY KEY CLUSTERED ([Code])
+);
+GO
+
+CREATE TABLE dbo.Permissions
+(
+    [Code]        NVARCHAR(64)      NOT NULL,
+    [Description] NVARCHAR(400)     NULL,
+    CONSTRAINT PK_Permissions PRIMARY KEY CLUSTERED ([Code])
+);
+GO
+
+CREATE TABLE dbo.RolePermissions
+(
+    RoleCode        NVARCHAR(20) NOT NULL,
+    PermissionCode  NVARCHAR(64) NOT NULL,
+    CONSTRAINT PK_RolePermissions PRIMARY KEY CLUSTERED (RoleCode, PermissionCode),
+    CONSTRAINT FK_RolePermissions_Roles FOREIGN KEY (RoleCode) REFERENCES dbo.Roles ([Code]),
+    CONSTRAINT FK_RolePermissions_Permissions FOREIGN KEY (PermissionCode) REFERENCES dbo.Permissions ([Code])
+);
 GO
 
 CREATE TABLE dbo.Users
@@ -44,6 +75,7 @@ CREATE TABLE dbo.Users
     LastName      NVARCHAR(80)      NOT NULL,
     Email         NVARCHAR(200)     NOT NULL,
     PasswordHash  NVARCHAR(255)     NOT NULL,
+    [Role]        NVARCHAR(20)      NOT NULL CONSTRAINT DF_Users_Role DEFAULT (N'ReadOnly'),
     IsActive      BIT               NOT NULL CONSTRAINT DF_Users_IsActive DEFAULT (1),
     CreatedUtc    DATETIME2(3)      NOT NULL CONSTRAINT DF_Users_CreatedUtc DEFAULT (SYSUTCDATETIME()),
     UpdatedUtc    DATETIME2(3)      NOT NULL CONSTRAINT DF_Users_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
@@ -51,6 +83,7 @@ CREATE TABLE dbo.Users
     UpdatedBy     INT               NULL,
     CONSTRAINT PK_Users PRIMARY KEY CLUSTERED (Id),
     CONSTRAINT UQ_Users_Email UNIQUE (Email),
+    CONSTRAINT FK_Users_Roles FOREIGN KEY ([Role]) REFERENCES dbo.Roles ([Code]),
     CONSTRAINT FK_Users_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES dbo.Users (Id),
     CONSTRAINT FK_Users_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES dbo.Users (Id)
 );
@@ -75,6 +108,19 @@ CREATE TABLE dbo.Projects
     CONSTRAINT FK_Projects_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES dbo.Users (Id),
     CONSTRAINT FK_Projects_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES dbo.Users (Id),
     CONSTRAINT CK_Projects_DeliveryModel CHECK (DeliveryModel IN (N'Waterfall', N'Scrum', N'Kanban', N'Hybrid', N'Agile'))
+);
+GO
+
+CREATE TABLE dbo.UserProjectRights
+(
+    UserId      INT            NOT NULL,
+    ProjectId   INT            NOT NULL,
+    CreatedUtc  DATETIME2(3)   NOT NULL CONSTRAINT DF_UserProjectRights_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+    CreatedBy   INT            NULL,
+    CONSTRAINT PK_UserProjectRights PRIMARY KEY CLUSTERED (UserId, ProjectId),
+    CONSTRAINT FK_UserProjectRights_User FOREIGN KEY (UserId) REFERENCES dbo.Users(Id) ON DELETE CASCADE,
+    CONSTRAINT FK_UserProjectRights_Project FOREIGN KEY (ProjectId) REFERENCES dbo.Projects(Id) ON DELETE CASCADE,
+    CONSTRAINT FK_UserProjectRights_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES dbo.Users(Id)
 );
 GO
 
@@ -483,14 +529,37 @@ GO
 /* Optional baseline seed data
    Password hashes below represent a placeholder demo hash and should be replaced for real environments.
 */
-INSERT INTO dbo.Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc)
+INSERT INTO dbo.Roles ([Code], [Name], [Description], IsSystemRole)
 VALUES
-    (N'Ava', N'Patel', N'ava.patel@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Noah', N'Kim', N'noah.kim@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Maya', N'Chen', N'maya.chen@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Liam', N'Scott', N'liam.scott@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Sara', N'Ali', N'sara.ali@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Emma', N'Reed', N'emma.reed@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', SYSUTCDATETIME(), SYSUTCDATETIME());
+    (N'Admin', N'Admin', N'User and access management; read-only on projects and work items.', 1),
+    (N'ProjectAdmin', N'Manager / Project Admin', N'Manages teams and projects; can onboard users.', 1),
+    (N'Contributor', N'Editor / Contributor', N'Can create and update work items.', 1),
+    (N'ReadOnly', N'Viewer / ReadOnly', N'Can view data but cannot modify business data.', 1);
+GO
+
+INSERT INTO dbo.Permissions ([Code], [Description])
+VALUES
+    (N'Users.Manage', N'Manage users and onboarding.'),
+    (N'Projects.Manage', N'Create and configure projects.'),
+    (N'WorkItems.Edit', N'Create and update issues / work items.'),
+    (N'Reports.View', N'Access reporting and dashboards.');
+GO
+
+INSERT INTO dbo.RolePermissions (RoleCode, PermissionCode)
+VALUES
+    (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
+    (N'ProjectAdmin', N'Users.Manage'), (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
+    (N'Contributor', N'WorkItems.Edit');
+GO
+
+INSERT INTO dbo.Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
+VALUES
+    (N'Ava', N'Patel', N'ava.patel@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Admin', SYSUTCDATETIME(), SYSUTCDATETIME()),
+    (N'Noah', N'Kim', N'noah.kim@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'ProjectAdmin', SYSUTCDATETIME(), SYSUTCDATETIME()),
+    (N'Maya', N'Chen', N'maya.chen@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Contributor', SYSUTCDATETIME(), SYSUTCDATETIME()),
+    (N'Liam', N'Scott', N'liam.scott@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Contributor', SYSUTCDATETIME(), SYSUTCDATETIME()),
+    (N'Sara', N'Ali', N'sara.ali@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'ReadOnly', SYSUTCDATETIME(), SYSUTCDATETIME()),
+    (N'Emma', N'Reed', N'emma.reed@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Contributor', SYSUTCDATETIME(), SYSUTCDATETIME());
 GO
 
 UPDATE u SET u.CreatedBy = u.Id, u.UpdatedBy = u.Id FROM dbo.Users u;

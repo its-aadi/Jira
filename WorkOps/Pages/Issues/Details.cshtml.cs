@@ -54,6 +54,11 @@ public class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostCommentAsync(int id)
     {
+        if (!User.CanEditWorkItems())
+        {
+            return Forbid();
+        }
+
         FilterModelStateForPrefix(nameof(Comment));
 
         var email = User.FindFirstValue(ClaimTypes.Email);
@@ -110,6 +115,11 @@ public class DetailsModel : PageModel
 
     public async Task<IActionResult> OnPostEditAsync(int id)
     {
+        if (!User.CanEditWorkItems())
+        {
+            return Forbid();
+        }
+
         RemovePrefixedModelState(nameof(Comment));
         ModelState.Remove(nameof(Comment.Body));
         ModelState.Remove(nameof(Comment.Author));

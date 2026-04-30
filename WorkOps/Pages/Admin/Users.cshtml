@@ -1,0 +1,67 @@
+@page "/admin/users"
+@model WorkOps.Pages.Admin.UsersModel
+@{
+    ViewData["Title"] = "Users";
+}
+
+<section class="board-page projects-list-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Users</span>
+    </div>
+    <header class="board-header">
+        <div>
+            <h1>Users</h1>
+            <p class="page-muted">Manage workspace users and roles. Use <strong>Create user</strong> to onboard new members.</p>
+        </div>
+        <div class="board-header-actions">
+            <a class="WorkOps-button WorkOps-button-primary" asp-page="/Admin/Onboarding">Create user</a>
+        </div>
+    </header>
+
+    @if (Model.Users.Count == 0)
+    {
+        <p class="page-muted">No users found.</p>
+    }
+    else
+    {
+        <div class="table-responsive WorkOps-table-wrap">
+            <table class="WorkOps-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Email</th>
+                        <th scope="col">Role</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Created</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in Model.Users)
+                    {
+                        <tr>
+                            <td class="fw-semibold">
+                                <a class="WorkOps-link-strong" asp-page="/Admin/UserEdit" asp-route-id="@user.Id">@user.Name</a>
+                            </td>
+                            <td>@user.Email</td>
+                            <td>@user.Role</td>
+                            <td>@(user.IsActive ? "Active" : "Inactive")</td>
+                            <td>@user.CreatedUtc.ToLocalTime().ToString("dd MMM yyyy")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <div class="d-flex gap-2 align-items-center">
+        <a class="WorkOps-button WorkOps-button-secondary @(Model.PageNumber <= 1 ? "disabled" : string.Empty)"
+           asp-page="/Admin/Users"
+           asp-route-pageNumber="@(Model.PageNumber - 1)">Prev</a>
+        <span>Page @Model.PageNumber of @Model.TotalPages</span>
+        <a class="WorkOps-button WorkOps-button-secondary @(Model.PageNumber >= Model.TotalPages ? "disabled" : string.Empty)"
+           asp-page="/Admin/Users"
+           asp-route-pageNumber="@(Model.PageNumber + 1)">Next</a>
+    </div>
+</section>

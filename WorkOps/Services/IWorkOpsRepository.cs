@@ -15,10 +15,23 @@ public interface IWorkOpsRepository
     Task<ProjectWorkflowConfig> GetProjectWorkflowAsync(int projectId);
     Task SaveProjectWorkflowAsync(int projectId, ProjectWorkflowConfig config);
     Task CreateUserAsync(UserCreateInput input);
+    Task<int> CreateUserWithProjectRightsAsync(UserOnboardingInput input);
     Task<bool> ValidateUserCredentialsAsync(string email, string password);
     /// <summary>Returns the user id for a matching email, or null if not found.</summary>
     Task<int?> GetUserIdByEmailAsync(string email);
+    Task<string?> GetUserRoleByEmailAsync(string email);
+
+    /// <summary>All rows from <c>Roles</c> for assignment UI (sorted by display name).</summary>
+    Task<IReadOnlyList<RoleListItem>> GetSystemRolesAsync();
+
+    /// <summary>Permission codes for the role from <c>RolePermissions</c> (JWT <c>perm</c> claims).</summary>
+    Task<IReadOnlyList<string>> GetPermissionsForRoleAsync(string roleCode);
     Task<string?> GetUserEmailByIdAsync(int userId);
+    Task<PagedUsersResult> GetUsersPageAsync(int pageNumber, int pageSize);
+
+    Task<UserForAdminEdit?> GetUserForAdminEditAsync(int userId);
+
+    Task UpdateUserAdminAsync(int userId, UserAdminEditInput input);
 
     /// <summary>Display name as stored (FirstName + space + LastName), or null if not found / inactive.</summary>
     Task<string?> GetUserDisplayNameByEmailAsync(string email);

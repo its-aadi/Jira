@@ -42,6 +42,13 @@
         isNavCreateIssue = routePage.Contains("Issues/Create", StringComparison.OrdinalIgnoreCase)
             || pathNoQuery.StartsWith("/Issues/Create", StringComparison.OrdinalIgnoreCase);
     }
+    var currentUserRole = User.FindFirstValue(ClaimTypes.Role) ?? WorkOps.Models.UserRoles.DefaultRoleCode;
+    var canManageProjects = User.CanManageProjects();
+    var canEditWorkItems = User.CanEditWorkItems();
+    var canManageUsers = User.CanManageUsers();
+    var isNavAdminUsers = leftNav == "adminUsers"
+        || pathNoQuery.StartsWith("/admin/users", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/admin/onboarding", StringComparison.OrdinalIgnoreCase);
     var toastSuccess = TempData[UiToastExtensions.SuccessKey] as string;
     var toastError = TempData[UiToastExtensions.ErrorKey] as string;
     var toastInfo = TempData[UiToastExtensions.InfoKey] as string;
@@ -76,7 +83,10 @@
             <span class="sidebar-open-toggle-icon" aria-hidden="true">☰</span>
         </button>
 
-        <a class="navbar-left-item@(isNavCreateIssue ? " active" : "")" asp-page="/Issues/Create" title="Create issue">+</a>
+        @if (canEditWorkItems)
+        {
+            <a class="navbar-left-item@(isNavCreateIssue ? " active" : "")" asp-page="/Issues/Create" title="Create issue">+</a>
+        }
 
         <div class="navbar-left-spacer"></div>
         @if (User.Identity?.IsAuthenticated == true)
@@ -148,7 +158,14 @@
         <nav class="project-nav">
             <a class="@(isNavKanban ? "active" : string.Empty)" asp-page="/Dashboard">Workspace</a>
             <a class="@(isNavProjectList ? "active" : string.Empty)" asp-page="/Projects/Index">List view</a>
-            <a class="@(isNavCreateIssue ? "active" : string.Empty)" asp-page="/Issues/Create">Create issue</a>
+            @if (canManageUsers)
+            {
+                <a class="@(isNavAdminUsers ? "active" : string.Empty)" asp-page="/Admin/Users">Users</a>
+            }
+            @if (canEditWorkItems)
+            {
+                <a class="@(isNavCreateIssue ? "active" : string.Empty)" asp-page="/Issues/Create">Create issue</a>
+            }
         </nav>
     </aside>
 

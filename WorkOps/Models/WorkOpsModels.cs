@@ -316,7 +316,106 @@ public sealed class UserCreateInput
     [Required]
     [StringLength(100, MinimumLength = 8)]
     public string Password { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(20)]
+    public string Role { get; set; } = UserRoles.DefaultRoleCode;
 }
+
+public sealed class UserOnboardingInput
+{
+    [Required]
+    public string FirstName { get; set; } = string.Empty;
+
+    [Required]
+    public string LastName { get; set; } = string.Empty;
+
+    [Required]
+    [EmailAddress]
+    public string Email { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(100, MinimumLength = 8)]
+    public string Password { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(20)]
+    public string Role { get; set; } = UserRoles.DefaultRoleCode;
+
+    public List<int> ProjectIds { get; set; } = [];
+}
+
+public sealed class UserListItem
+{
+    public int Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string Email { get; init; } = string.Empty;
+    public string Role { get; init; } = UserRoles.DefaultRoleCode;
+    public bool IsActive { get; init; }
+    public DateTime CreatedUtc { get; init; }
+}
+
+/// <summary>User row loaded for admin edit.</summary>
+public sealed class UserForAdminEdit
+{
+    public int Id { get; init; }
+    public string FirstName { get; init; } = string.Empty;
+    public string LastName { get; init; } = string.Empty;
+    public string Email { get; init; } = string.Empty;
+    public string Role { get; init; } = UserRoles.DefaultRoleCode;
+    public bool IsActive { get; init; }
+    public IReadOnlyList<int> ProjectIds { get; init; } = [];
+}
+
+public sealed class UserAdminEditInput
+{
+    [Required]
+    [StringLength(80)]
+    public string FirstName { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(80)]
+    public string LastName { get; set; } = string.Empty;
+
+    [Required]
+    [EmailAddress]
+    public string Email { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(20)]
+    public string Role { get; set; } = UserRoles.DefaultRoleCode;
+
+    [Display(Name = "Account active")]
+    public bool IsActive { get; set; } = true;
+
+    /// <summary>Leave blank to keep the current password.</summary>
+    [StringLength(100)]
+    [DataType(DataType.Password)]
+    public string? NewPassword { get; set; }
+
+    public List<int> ProjectIds { get; set; } = [];
+}
+
+public sealed class PagedUsersResult
+{
+    public int TotalCount { get; init; }
+    public IReadOnlyList<UserListItem> Items { get; init; } = [];
+}
+
+/// <summary>Known role codes for seed/sample data only. Assigned roles come from <c>Roles</c> (<see cref="RoleListItem"/>).</summary>
+public static class UserRoles
+{
+    public const string Admin = "Admin";
+    public const string ProjectAdmin = "ProjectAdmin";
+    public const string Contributor = "Contributor";
+    public const string ReadOnly = "ReadOnly";
+
+    /// <summary>Matches seeded default when no role applies; corresponds to role code in <c>Roles</c>.</summary>
+    public const string DefaultRoleCode = ReadOnly;
+}
+
+/// <summary>Roles from <c>Roles</c> master for UI (onboarding).</summary>
+public sealed record RoleListItem(string Code, string DisplayName);
 
 public sealed class IssueEditInput : IValidatableObject
 {

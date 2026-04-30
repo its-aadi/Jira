@@ -97,6 +97,11 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostMoveIssueAsync(int issueId, string toStatus)
     {
+        if (!User.CanEditWorkItems())
+        {
+            return Forbid();
+        }
+
         var board = await _repository.GetProjectBoardAsync(ProjectId);
         if (board is null)
         {

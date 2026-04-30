@@ -1353,8 +1353,8 @@ button.navbar-left-item.sidebar-open-toggle {
   resize: vertical;
 }
 
-.comment-box input,
-.create-form-card input,
+.comment-box input:not([type="checkbox"]):not([type="radio"]),
+.create-form-card input:not([type="checkbox"]):not([type="radio"]),
 .create-form-card select,
 .issue-side select {
   width: 100%;
@@ -1364,9 +1364,55 @@ button.navbar-left-item.sidebar-open-toggle {
   padding: 0 12px;
 }
 
-.comment-box input.input-validation-error,
+/* Native checkboxes must not use text-input sizing (see admin user edit "Account active"). */
+.create-form-card input[type="checkbox"],
+.create-form-card input[type="radio"],
+.comment-box input[type="checkbox"],
+.comment-box input[type="radio"] {
+  width: 1rem;
+  height: 1rem;
+  min-width: 1rem;
+  min-height: 1rem;
+  padding: 0;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.field-grid .form-field.WorkOps-field-checkbox-cell {
+  align-self: end;
+}
+
+.create-form-card .WorkOps-checkbox-spacer-label {
+  display: block;
+  padding-bottom: 5px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.2;
+  color: transparent;
+  user-select: none;
+  pointer-events: none;
+}
+
+.create-form-card .WorkOps-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.create-form-card .WorkOps-checkbox-row-label {
+  display: inline;
+  padding-bottom: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--text-darkest);
+  white-space: nowrap;
+}
+
+.comment-box input.input-validation-error:not([type="checkbox"]):not([type="radio"]),
 .comment-box textarea.input-validation-error,
-.create-form-card input.input-validation-error,
+.create-form-card input.input-validation-error:not([type="checkbox"]):not([type="radio"]),
 .create-form-card select.input-validation-error,
 .create-form-card textarea.input-validation-error,
 .issue-side select.input-validation-error {
@@ -1375,12 +1421,12 @@ button.navbar-left-item.sidebar-open-toggle {
   box-shadow: 0 0 0 1px var(--border-input-error);
 }
 
-.comment-box input.input-validation-error:focus,
-.comment-box input.input-validation-error:focus-visible,
+.comment-box input.input-validation-error:not([type="checkbox"]):not([type="radio"]):focus,
+.comment-box input.input-validation-error:not([type="checkbox"]):not([type="radio"]):focus-visible,
 .comment-box textarea.input-validation-error:focus,
 .comment-box textarea.input-validation-error:focus-visible,
-.create-form-card input.input-validation-error:focus,
-.create-form-card input.input-validation-error:focus-visible,
+.create-form-card input.input-validation-error:not([type="checkbox"]):not([type="radio"]):focus,
+.create-form-card input.input-validation-error:not([type="checkbox"]):not([type="radio"]):focus-visible,
 .create-form-card select.input-validation-error:focus,
 .create-form-card select.input-validation-error:focus-visible,
 .create-form-card textarea.input-validation-error:focus,
@@ -1438,6 +1484,45 @@ button.navbar-left-item.sidebar-open-toggle {
   color: var(--text-medium);
   font-size: 13px;
   font-weight: 500;
+}
+
+/* Project rights multi-select dropdown */
+.create-form-card #projectRightsMenu .project-right-option,
+.create-form-card #projectRightsMenu .project-right-select-all {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 0;
+  margin: 0;
+  color: var(--text-darkest);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.create-form-card #projectRightsMenu .project-right-option label,
+.create-form-card #projectRightsMenu .project-right-select-all label {
+  display: inline;
+  padding-bottom: 0;
+  margin: 0;
+  color: var(--text-darkest);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.create-form-card #projectRightsMenu .project-right-checkbox,
+.create-form-card #projectRightsMenu #projectRightsSelectAll {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.create-form-card #projectRightsMenu .project-right-text {
+  line-height: 1.35;
 }
 
 .text-danger,

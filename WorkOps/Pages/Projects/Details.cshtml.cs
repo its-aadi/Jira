@@ -79,6 +79,11 @@ public class DetailsModel : PageModel
         string? search,
         string? assignee)
     {
+        if (!User.CanEditWorkItems())
+        {
+            return Forbid();
+        }
+
         Search = search;
         Assignee = assignee;
 

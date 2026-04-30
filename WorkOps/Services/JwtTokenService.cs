@@ -1,121 +1,135 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using WorkOps.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using WorkOps.Models;
+using WorkOps.Options;
 
 namespace WorkOps.Services;
 
-public sealed class JwtTokenService : IJwtTokenService
+public class JwtTokenService : IJwtTokenService
 {
-    public const string SessionIdClaim = "sid";
     private readonly JwtOptions _opt;
 
     public JwtTokenService(IOptions<JwtOptions> options)
     {
         _opt = options.Value;
-        if (string.IsNullOrWhiteSpace(_opt.SigningKey) || Encoding.UTF8.GetByteCount(_opt.SigningKey) < 32)
-        {
-            throw new InvalidOperationException(
-                "Jwt:SigningKey must be set to at least 32 bytes (e.g. a random 64+ character string in appsettings or set JWT__SIGNINGKEY).");
-        }
     }
 
-    public static string HashRefreshTokenStatic(string rawToken)
-    {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawToken));
-        return Convert.ToHexString(bytes);
-    }
+    public string CreateRawRefreshToken() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
-    public string CreateAccessToken(int userId, string email, Guid sessionId)
+    public string CreateAccessToken(int userId, string email, string role, IEnumerable<string> permissions, Guid sessionId)
     {
-        var now = DateTime.UtcNow;
-        var expires = now.AddMinutes(_opt.AccessTokenMinutes);
-
+        var utcNow = DateTime.UtcNow;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_opt.SigningKey));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
         var claims = new List<Claim>
         {
-            new(ClaimTypes.NameIdentifier, userId.ToString(), ClaimValueTypes.String),
-            new(ClaimTypes.Email, email, ClaimValueTypes.String),
-            new(JwtRegisteredClaimNames.Sub, userId.ToString(), ClaimValueTypes.String),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"), ClaimValueTypes.String),
-            new(SessionIdClaim, sessionId.ToString("D"), ClaimValueTypes.String)
+            new(ClaimTypes.NameIdentifier, userId.ToString(CultureInfo.InvariantCulture)),
+            new(ClaimTypes.Email, email),
+            new(ClaimTypes.Role, role),
+            new(JwtClaims.SessionId, sessionId.ToString("D"))
         };
+        foreach (var p in permissions.Distinct(StringComparer.Ordinal))
+        {
+            if (!string.IsNullOrWhiteSpace(p))
+                claims.Add(new Claim(PermissionClaimTypes.Permission, p.Trim()));
+        }
 
         var token = new JwtSecurityToken(
-            _opt.Issuer,
-            _opt.Audience,
-            claims,
-            notBefore: now,
-            expires: expires,
+            issuer: _opt.Issuer,
+            audience: _opt.Audience,
+            claims: claims,
+            notBefore: utcNow,
+            expires: utcNow.AddMinutes(_opt.AccessTokenMinutes),
             signingCredentials: creds);
 
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
-    public string CreateRawRefreshToken()
+    public void SetAuthCookies(HttpContext httpContext, int userId, string email, string role,
+        IEnumerable<string> permissions, Guid sessionId, string rawRefreshToken, bool rememberMe)
     {
-        var bytes = RandomNumberGenerator.GetBytes(48);
-        return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-    }
-
-    public void SetAuthCookies(
-        HttpContext httpContext,
-        int userId,
-        string email,
-        Guid sessionId,
-        string rawRefreshToken,
-        bool rememberMe)
-    {
-        var access = CreateAccessToken(userId, email, sessionId);
-        var handler = new JwtSecurityTokenHandler();
-        var jwt = handler.ReadJwtToken(access);
-        var accessExpires = jwt.ValidTo;
-
+        var accessToken = CreateAccessToken(userId, email, role, permissions, sessionId);
+        var secureCookie = httpContext.Request.IsHttps;
+        var accessMinutes = Math.Max(1, _opt.AccessTokenMinutes);
         var refreshDays = rememberMe ? _opt.RefreshTokenRememberMeDays : _opt.RefreshTokenSessionDays;
-        var refreshCookieExpires = DateTime.UtcNow.AddDays(refreshDays);
+        var refreshExpiry = DateTimeOffset.UtcNow.AddDays(refreshDays);
 
-        var secure = httpContext.Request.IsHttps;
-        void Append(string name, string value, DateTimeOffset expires)
+        httpContext.Response.Cookies.Append(AuthCookies.Access, accessToken, new CookieOptions
         {
-            httpContext.Response.Cookies.Append(
-                name,
-                value,
-                new CookieOptions
-                {
-                    HttpOnly = true,
-                    Secure = secure,
-                    SameSite = SameSiteMode.Lax,
-                    Path = "/",
-                    IsEssential = true,
-                    Expires = expires
-                });
-        }
+            HttpOnly = true,
+            Secure = secureCookie,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            Expires = DateTimeOffset.UtcNow.AddMinutes(accessMinutes),
+            IsEssential = true
+        });
 
-        Append(AuthCookies.Access, access, new DateTimeOffset(accessExpires, TimeSpan.Zero));
-        Append(AuthCookies.Refresh, rawRefreshToken, new DateTimeOffset(refreshCookieExpires, TimeSpan.Zero));
-        Append(AuthCookies.Session, sessionId.ToString("D"), new DateTimeOffset(refreshCookieExpires, TimeSpan.Zero));
-        Append(AuthCookies.Remember, rememberMe ? "1" : "0", new DateTimeOffset(refreshCookieExpires, TimeSpan.Zero));
+        httpContext.Response.Cookies.Append(AuthCookies.Refresh, rawRefreshToken, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = secureCookie,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            Expires = refreshExpiry,
+            IsEssential = true
+        });
+
+        httpContext.Response.Cookies.Append(AuthCookies.Session, sessionId.ToString("D"), new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = secureCookie,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            Expires = refreshExpiry,
+            IsEssential = true
+        });
+
+        if (rememberMe)
+        {
+            httpContext.Response.Cookies.Append(AuthCookies.Remember, "1", new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = secureCookie,
+                SameSite = SameSiteMode.Lax,
+                Path = "/",
+                Expires = refreshExpiry,
+                IsEssential = true
+            });
+        }
+        else
+        {
+            httpContext.Response.Cookies.Delete(AuthCookies.Remember, new CookieOptions { Path = "/" });
+        }
     }
 
     public void ClearAuthCookies(HttpContext httpContext)
     {
-        var secure = httpContext.Request.IsHttps;
-        void Del(string name)
-        {
-            httpContext.Response.Cookies.Delete(
-                name,
-                new CookieOptions { Path = "/", Secure = secure });
-        }
+        static void delete(HttpResponse res, string name)
+            => res.Cookies.Delete(name, new CookieOptions { Path = "/" });
 
-        Del(AuthCookies.Access);
-        Del(AuthCookies.Refresh);
-        Del(AuthCookies.Session);
-        Del(AuthCookies.Remember);
+        delete(httpContext.Response, AuthCookies.Access);
+        delete(httpContext.Response, AuthCookies.Refresh);
+        delete(httpContext.Response, AuthCookies.Session);
+        delete(httpContext.Response, AuthCookies.Remember);
     }
+
+    /// <summary>SHA-256 hex (lowercase) of the UTF-8 refresh token string.</summary>
+    public static string HashRefreshTokenStatic(string rawRefreshToken)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(rawRefreshToken));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+}
+
+/// <summary>Custom JWT claim names issued by <see cref="JwtTokenService"/>.</summary>
+public static class JwtClaims
+{
+    public const string SessionId = "sid";
 }

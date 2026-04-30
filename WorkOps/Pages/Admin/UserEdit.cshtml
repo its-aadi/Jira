@@ -1,0 +1,196 @@
+@page "/admin/users/edit/{id:int}"
+@model WorkOps.Pages.Admin.UserEditModel
+@{
+    ViewData["Title"] = "Edit user";
+}
+
+<section class="create-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span><a asp-page="/Admin/Users">Users</a></span>
+        <span>/</span>
+        <span>Edit user</span>
+    </div>
+    <div class="create-layout">
+        <div class="create-form-card">
+            <h1>Edit user</h1>
+            <p class="page-muted">Update profile, role, status, password, and project access.</p>
+
+            <form method="post" class="mt-4" novalidate>
+                <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+                <div class="field-grid">
+                    <div class="form-field">
+                        <label asp-for="Input.FirstName"></label>
+                        <input asp-for="Input.FirstName" />
+                        <span asp-validation-for="Input.FirstName" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.LastName"></label>
+                        <input asp-for="Input.LastName" />
+                        <span asp-validation-for="Input.LastName" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.Email"></label>
+                        <input asp-for="Input.Email" />
+                        <span asp-validation-for="Input.Email" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.NewPassword"></label>
+                        <input asp-for="Input.NewPassword" />
+                        <span asp-validation-for="Input.NewPassword" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.Role"></label>
+                        <select asp-for="Input.Role">
+                            @foreach (var role in Model.Roles)
+                            {
+                                <option value="@role.Code">@role.DisplayName (@role.Code)</option>
+                            }
+                        </select>
+                        <span asp-validation-for="Input.Role" class="text-danger"></span>
+                    </div>
+                    <div class="form-field WorkOps-field-checkbox-cell">
+                        <label class="WorkOps-checkbox-spacer-label" aria-hidden="true">&#8203;</label>
+                        <div class="WorkOps-checkbox-row">
+                            <input asp-for="Input.IsActive" id="Input_IsActive" />
+                            <label class="WorkOps-checkbox-row-label" for="Input_IsActive">@Html.DisplayNameFor(m => m.Input.IsActive)</label>
+                        </div>
+                        <span asp-validation-for="Input.IsActive" class="text-danger"></span>
+                    </div>
+                    <div class="form-field full">
+                        <label asp-for="Input.ProjectIds">Project rights</label>
+                        <p class="page-muted mb-2">Optional: select one or more projects.</p>
+                        <div class="position-relative" id="projectRightsDropdown">
+                            <button type="button"
+                                    id="projectRightsToggle"
+                                    class="WorkOps-button WorkOps-button-secondary w-100 text-start d-flex justify-content-between align-items-center">
+                                <span id="projectRightsValue">Select projects</span>
+                                <span aria-hidden="true">▾</span>
+                            </button>
+                            <div id="projectRightsMenu"
+                                 class="position-absolute bg-white border rounded shadow-sm mt-1 p-2 w-100 d-none"
+                                 style="max-height: 220px; overflow-y: auto; z-index: 50;">
+                                <div class="mb-2">
+                                    <input type="search"
+                                           id="projectRightsSearch"
+                                           class="form-control form-control-sm"
+                                           placeholder="Search projects..." />
+                                </div>
+                                <div class="project-right-select-all d-flex align-items-center gap-2 border-bottom pb-2 mb-2">
+                                    <input type="checkbox" id="projectRightsSelectAll" />
+                                    <label for="projectRightsSelectAll" class="mb-0">Select all visible</label>
+                                </div>
+                                @foreach (var project in Model.Projects.OrderBy(p => p.Label))
+                                {
+                                    var isChecked = Model.Input.ProjectIds.Contains(project.Id);
+                                    <label class="d-flex align-items-center gap-2 py-1 project-right-option" data-label="@project.Label.ToLowerInvariant()">
+                                        <input type="checkbox"
+                                               name="Input.ProjectIds"
+                                               value="@project.Id"
+                                               checked="@isChecked"
+                                               class="project-right-checkbox"
+                                               data-label="@project.Label" />
+                                        <span class="project-right-text">@project.Label</span>
+                                    </label>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-4 d-flex gap-2">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Save changes</button>
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Admin/Users">Cancel</a>
+                </div>
+            </form>
+        </div>
+        <aside class="create-help">
+            <div class="side-section">
+                <label class="side-label">Password</label>
+                <div class="side-value">Leave <strong>New password</strong> empty to keep the current password.</div>
+            </div>
+            <div class="side-section">
+                <label class="side-label">Project rights</label>
+                <div class="side-value">Saving replaces project access with what you select here.</div>
+            </div>
+        </aside>
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script>
+        (function () {
+            var root = document.getElementById('projectRightsDropdown');
+            if (!root) return;
+
+            var toggle = document.getElementById('projectRightsToggle');
+            var menu = document.getElementById('projectRightsMenu');
+            var value = document.getElementById('projectRightsValue');
+            var search = document.getElementById('projectRightsSearch');
+            var selectAll = document.getElementById('projectRightsSelectAll');
+            var checks = Array.prototype.slice.call(root.querySelectorAll('.project-right-checkbox'));
+            var options = Array.prototype.slice.call(root.querySelectorAll('.project-right-option'));
+
+            function isVisible(el) {
+                return el.style.display !== 'none';
+            }
+
+            function updateValue() {
+                var labels = checks.filter(function (c) { return c.checked; })
+                    .map(function (c) { return c.getAttribute('data-label') || ''; })
+                    .filter(function (x) { return x.length > 0; });
+                if (!labels.length) {
+                    value.textContent = 'Select projects';
+                } else if (labels.length <= 2) {
+                    value.textContent = labels.join(', ');
+                } else {
+                    value.textContent = labels.length + ' item(s) selected';
+                }
+
+                var visibleChecks = checks.filter(function (c) { return isVisible(c.closest('.project-right-option')); });
+                var allVisibleChecked = visibleChecks.length > 0 && visibleChecks.every(function (c) { return c.checked; });
+                selectAll.checked = allVisibleChecked;
+            }
+
+            function applyFilter() {
+                var q = (search.value || '').trim().toLowerCase();
+                options.forEach(function (row) {
+                    var label = row.getAttribute('data-label') || '';
+                    row.style.display = (!q || label.indexOf(q) >= 0) ? '' : 'none';
+                });
+                updateValue();
+            }
+
+            toggle.addEventListener('click', function () {
+                menu.classList.toggle('d-none');
+                if (!menu.classList.contains('d-none')) {
+                    search.focus();
+                }
+            });
+
+            checks.forEach(function (c) {
+                c.addEventListener('change', updateValue);
+            });
+
+            search.addEventListener('input', applyFilter);
+            selectAll.addEventListener('change', function () {
+                options.forEach(function (row) {
+                    if (!isVisible(row)) return;
+                    var cb = row.querySelector('.project-right-checkbox');
+                    if (cb) cb.checked = selectAll.checked;
+                });
+                updateValue();
+            });
+
+            document.addEventListener('click', function (e) {
+                if (!root.contains(e.target)) {
+                    menu.classList.add('d-none');
+                }
+            });
+
+            applyFilter();
+        })();
+    </script>
+}

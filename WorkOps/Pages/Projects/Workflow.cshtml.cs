@@ -1,11 +1,13 @@
 using System.Text.Json;
 using WorkOps.Models;
 using WorkOps.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace WorkOps.Pages.Projects;
 
+[Authorize(Policy = WorkOpsAuthPolicies.ProjectsManage)]
 public class WorkflowModel : PageModel
 {
     private readonly IWorkOpsRepository _repository;

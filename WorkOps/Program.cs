@@ -14,6 +14,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.AddSingleton<IAuthorizationPolicyProvider, WorkOpsPermissionPolicyProvider>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddSingleton<IWorkOpsRepository, SqlWorkOpsRepository>();
 builder.Services.AddSingleton<Microsoft.AspNetCore.SignalR.IUserIdProvider, NameIdentifierUserIdProvider>();
@@ -63,7 +64,6 @@ builder.Services
 
                 var path = context.Request.Path.Value ?? "";
                 if (path.StartsWith("/login", StringComparison.OrdinalIgnoreCase) ||
-                    path.StartsWith("/signup", StringComparison.OrdinalIgnoreCase) ||
                     path.StartsWith("/logout", StringComparison.OrdinalIgnoreCase))
                 {
                     return Task.CompletedTask;
@@ -114,6 +114,38 @@ app.UseRouting();
 app.UseMiddleware<SlidingSessionMiddleware>();
 
 app.UseAuthentication();
+app.Use(async (context, next) =>
+{
+    if (context.User.Identity?.IsAuthenticated == true)
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        var user = context.User;
+        if (path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase) &&
+            !user.CanManageUsers())
+        {
+            context.Response.Redirect("/Dashboard");
+            return;
+        }
+
+        if ((path.StartsWith("/projects/create", StringComparison.OrdinalIgnoreCase) ||
+             path.StartsWith("/projects/edit", StringComparison.OrdinalIgnoreCase) ||
+             path.StartsWith("/projects/workflow", StringComparison.OrdinalIgnoreCase)) &&
+            !user.CanManageProjects())
+        {
+            context.Response.Redirect("/Dashboard");
+            return;
+        }
+
+        if (path.StartsWith("/issues/create", StringComparison.OrdinalIgnoreCase) &&
+            !user.CanEditWorkItems())
+        {
+            context.Response.Redirect("/Dashboard");
+            return;
+        }
+    }
+
+    await next();
+});
 app.UseMiddleware<NoCachePrivatePagesMiddleware>();
 app.UseAuthorization();
 

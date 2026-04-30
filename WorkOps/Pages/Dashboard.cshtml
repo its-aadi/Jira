@@ -1,8 +1,11 @@
 @page
 @model DashboardModel
+@using WorkOps.Services
 @{
     ViewData["Title"] = "Workspace";
     ViewData["LeftNav"] = "kanban";
+    var canManageProjects = User.CanManageProjects();
+    var canEditWorkItems = User.CanEditWorkItems();
 }
 
 <section class="board-page dashboard-page">
@@ -16,10 +19,16 @@
         <div>
             <h1>Workspace dashboard</h1>
         </div>
-        <div class="board-header-actions d-flex gap-2 flex-wrap">
-            <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create">Create issue</a>
-            <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Create">Create project</a>
-        </div>
+        @if (canEditWorkItems)
+        {
+            <div class="board-header-actions d-flex gap-2 flex-wrap">
+                <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create">Create issue</a>
+                @if (canManageProjects)
+                {
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Create">Create project</a>
+                }
+            </div>
+        }
     </header>
 
     <form method="get" class="filters-bar dashboard-filters">

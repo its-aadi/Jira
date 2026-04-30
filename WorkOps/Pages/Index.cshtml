@@ -1,7 +1,9 @@
 @page
 @model IndexModel
+@using WorkOps.Services
 @{
     ViewData["Title"] = "Kanban Board";
+    var canEditWorkItems = User.CanEditWorkItems();
 }
 
 @if (Model.Project is null)
@@ -30,7 +32,10 @@ else
                 <p class="page-muted mb-0">Delivery model: @Model.Project.DeliveryModel (@Model.DeliveryStatusPath)</p>
             </div>
             <div class="board-header-actions">
-                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Issues/Create">Create issue</a>
+                @if (canEditWorkItems)
+                {
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Issues/Create">Create issue</a>
+                }
                 <a class="WorkOps-button WorkOps-button-ghost" asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">Project details</a>
             </div>
         </header>
@@ -84,7 +89,7 @@ else
                     <div class="WorkOps-list-body" data-drop-status="@column.Status">
                         @foreach (var issue in column.Issues)
                         {
-                            <a class="WorkOps-issue-card WorkOps-issue-card-draggable" draggable="true" asp-page="/Issues/Details" asp-route-id="@issue.Id" data-issue-id="@issue.Id">
+                            <a class="WorkOps-issue-card @(canEditWorkItems ? "WorkOps-issue-card-draggable" : string.Empty)" draggable="@(canEditWorkItems ? "true" : "false")" asp-page="/Issues/Details" asp-route-id="@issue.Id" data-issue-id="@issue.Id">
                                 <p class="WorkOps-issue-title">@issue.Title</p>
                                 <div class="WorkOps-issue-footer">
                                     <div class="WorkOps-issue-icons">
@@ -105,14 +110,20 @@ else
             }
         </div>
 
-        <form method="post" asp-page="/Index" asp-page-handler="MoveIssue" id="board-move-form" class="board-move-form">
-            <input type="hidden" asp-for="ProjectId" />
-            <input type="hidden" name="issueId" id="board-move-issue-id" />
-            <input type="hidden" name="toStatus" id="board-move-to-status" />
-        </form>
+        @if (canEditWorkItems)
+        {
+            <form method="post" asp-page="/Index" asp-page-handler="MoveIssue" id="board-move-form" class="board-move-form">
+                <input type="hidden" asp-for="ProjectId" />
+                <input type="hidden" name="issueId" id="board-move-issue-id" />
+                <input type="hidden" name="toStatus" id="board-move-to-status" />
+            </form>
+        }
     </section>
 }
 
 @section Scripts {
-    <script src="~/js/board.js" asp-append-version="true"></script>
+    @if (canEditWorkItems)
+    {
+        <script src="~/js/board.js" asp-append-version="true"></script>
+    }
 }

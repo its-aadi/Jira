@@ -67,7 +67,8 @@ public class LoginModel : PageModel
         }
 
         var userId = await _repository.GetUserIdByEmailAsync(Input.Email);
-        if (userId is null)
+        var userRole = await _repository.GetUserRoleByEmailAsync(Input.Email);
+        if (userId is null || string.IsNullOrWhiteSpace(userRole))
         {
             const string invalidCredentials = "Invalid email or password.";
             ModelState.AddModelError(string.Empty, invalidCredentials);
@@ -81,7 +82,8 @@ public class LoginModel : PageModel
         var ua = Request.Headers.UserAgent.ToString();
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
         var sessionId = await _repository.CreateUserSessionAsync(userId.Value, hash, ua, ip);
-        _jwtTokenService.SetAuthCookies(HttpContext, userId.Value, email, sessionId, rawRefresh, Input.RememberMe);
+        var permissions = await _repository.GetPermissionsForRoleAsync(userRole);
+        _jwtTokenService.SetAuthCookies(HttpContext, userId.Value, email, userRole, permissions, sessionId, rawRefresh, Input.RememberMe);
         TempData.SetSuccess("Logged in successfully.");
 
         return RedirectToLocalOrDashboard();

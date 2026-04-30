@@ -59,6 +59,34 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return int.TryParse(s, out var id) && id > 0 ? id : null;
     }
 
+    /// <summary>Returns canonical <c>Roles.[Code]</c> or null if unknown.</summary>
+    private static async Task<string?> ResolveRoleFromDatabaseAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        string? roleCandidate,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(roleCandidate))
+        {
+            return null;
+        }
+
+        const string sql = """
+            SELECT TOP (1) [Code]
+            FROM Roles
+            WHERE LOWER(RTRIM(LTRIM([Code]))) = LOWER(RTRIM(LTRIM(@Code)));
+            """;
+        await using var cmd = new SqlCommand(sql, connection);
+        if (transaction is not null)
+        {
+            cmd.Transaction = transaction;
+        }
+
+        cmd.Parameters.AddWithValue("@Code", roleCandidate.Trim());
+        var result = await cmd.ExecuteScalarAsync(cancellationToken);
+        return result as string;
+    }
+
     private async Task ApplyAuditSessionContextAsync(SqlConnection connection)
     {
         await EnsureAuditEventsMergedColumnsAsync(connection);
@@ -450,8 +478,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         const string insertSql = """
-            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), NULL, NULL, NULL);
+            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
@@ -460,6 +488,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@LastName", input.LastName.Trim());
         command.Parameters.AddWithValue("@Email", email);
         command.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(input.Password));
+        var resolvedRole = await ResolveRoleFromDatabaseAsync(connection, null, input.Role);
+        if (resolvedRole is null)
+        {
+            throw new InvalidOperationException("Unknown or invalid role. Assign a role that exists in the Roles table.");
+        }
+
+        command.Parameters.AddWithValue("@Role", resolvedRole);
         var newId = Convert.ToInt32(await command.ExecuteScalarAsync());
 
         const string selfAuditSql = """
@@ -470,12 +505,86 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await up.ExecuteNonQueryAsync();
     }
 
+    public async Task<int> CreateUserWithProjectRightsAsync(UserOnboardingInput input)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+        await using var tx = await connection.BeginTransactionAsync();
+
+        var email = input.Email.Trim().ToLowerInvariant();
+        const string existsSql = "SELECT COUNT(*) FROM Users WHERE Email = @Email;";
+        await using (var existsCommand = new SqlCommand(existsSql, connection, (SqlTransaction)tx))
+        {
+            existsCommand.Parameters.AddWithValue("@Email", email);
+            if (Convert.ToInt32(await existsCommand.ExecuteScalarAsync()) > 0)
+            {
+                throw new InvalidOperationException("An account with this email already exists.");
+            }
+        }
+
+        var resolvedRole =
+            await ResolveRoleFromDatabaseAsync(connection, (SqlTransaction)tx, input.Role);
+        if (resolvedRole is null)
+        {
+            throw new InvalidOperationException("Unknown or invalid role. Choose a role from the Roles list.");
+        }
+
+        const string insertUserSql = """
+            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
+            SELECT CAST(SCOPE_IDENTITY() AS INT);
+            """;
+
+        int newUserId;
+        await using (var insertUser = new SqlCommand(insertUserSql, connection, (SqlTransaction)tx))
+        {
+            insertUser.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
+            insertUser.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+            insertUser.Parameters.AddWithValue("@Email", email);
+            insertUser.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(input.Password));
+            insertUser.Parameters.AddWithValue("@Role", resolvedRole);
+            newUserId = Convert.ToInt32(await insertUser.ExecuteScalarAsync());
+        }
+
+        const string selfAuditSql = "UPDATE Users SET CreatedBy = Id WHERE Id = @Id AND CreatedBy IS NULL;";
+        await using (var selfAudit = new SqlCommand(selfAuditSql, connection, (SqlTransaction)tx))
+        {
+            selfAudit.Parameters.AddWithValue("@Id", newUserId);
+            await selfAudit.ExecuteNonQueryAsync();
+        }
+
+        if (input.ProjectIds.Count > 0)
+        {
+            const string insertProjectRightsSql = """
+                INSERT INTO UserProjectRights (UserId, ProjectId, CreatedUtc, CreatedBy)
+                SELECT @UserId, p.Id, SYSUTCDATETIME(), @ActorUserId
+                FROM Projects p
+                WHERE p.Id = @ProjectId AND p.IsActive = 1
+                AND NOT EXISTS (SELECT 1 FROM UserProjectRights upr WHERE upr.UserId = @UserId AND upr.ProjectId = p.Id);
+                """;
+
+            var actorUserId = (object?)GetActorUserId() ?? DBNull.Value;
+            foreach (var projectId in input.ProjectIds.Distinct().Where(x => x > 0))
+            {
+                await using var rightsCmd = new SqlCommand(insertProjectRightsSql, connection, (SqlTransaction)tx);
+                rightsCmd.Parameters.AddWithValue("@UserId", newUserId);
+                rightsCmd.Parameters.AddWithValue("@ProjectId", projectId);
+                rightsCmd.Parameters.AddWithValue("@ActorUserId", actorUserId);
+                await rightsCmd.ExecuteNonQueryAsync();
+            }
+        }
+
+        await tx.CommitAsync();
+        return newUserId;
+    }
+
     public async Task<bool> ValidateUserCredentialsAsync(string email, string password)
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
 
-        const string sql = "SELECT PasswordHash FROM Users WHERE Email = @Email;";
+        const string sql = "SELECT PasswordHash FROM Users WHERE Email = @Email AND IsActive = 1;";
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@Email", email.Trim().ToLowerInvariant());
         var hash = (string?)await command.ExecuteScalarAsync();
@@ -487,7 +596,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
 
-        const string sql = "SELECT Id FROM Users WHERE Email = @Email;";
+        const string sql = "SELECT Id FROM Users WHERE Email = @Email AND IsActive = 1;";
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@Email", email.Trim().ToLowerInvariant());
         var result = await command.ExecuteScalarAsync();
@@ -509,6 +618,303 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@Id", userId);
         var result = await command.ExecuteScalarAsync();
         return result is string s ? s : null;
+    }
+
+    public async Task<string?> GetUserRoleByEmailAsync(string email)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = "SELECT [Role] FROM Users WHERE Email = @Email AND IsActive = 1;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Email", email.Trim().ToLowerInvariant());
+        var result = await command.ExecuteScalarAsync();
+        return result is string role && !string.IsNullOrWhiteSpace(role) ? role : null;
+    }
+
+    public async Task<IReadOnlyList<RoleListItem>> GetSystemRolesAsync()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT [Code], [Name]
+            FROM Roles
+            ORDER BY [Name], [Code];
+            """;
+
+        var list = new List<RoleListItem>();
+        await using var cmd = new SqlCommand(sql, connection);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var code = reader.GetString(0);
+            var name = reader.IsDBNull(1) ? code : reader.GetString(1);
+            list.Add(new RoleListItem(code, name));
+        }
+
+        return list;
+    }
+
+    public async Task<IReadOnlyList<string>> GetPermissionsForRoleAsync(string roleCode)
+    {
+        if (string.IsNullOrWhiteSpace(roleCode))
+        {
+            return Array.Empty<string>();
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT p.[Code]
+            FROM RolePermissions rp
+            INNER JOIN Permissions p ON p.[Code] = rp.PermissionCode
+            WHERE rp.RoleCode = @Role
+            ORDER BY p.[Code];
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Role", roleCode.Trim());
+        var list = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            if (!reader.IsDBNull(0))
+            {
+                list.Add(reader.GetString(0));
+            }
+        }
+
+        return list;
+    }
+
+    public async Task<PagedUsersResult> GetUsersPageAsync(int pageNumber, int pageSize)
+    {
+        pageNumber = Math.Max(1, pageNumber);
+        pageSize = Math.Clamp(pageSize, 5, 100);
+        var offset = (pageNumber - 1) * pageSize;
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string countSql = "SELECT COUNT(*) FROM Users;";
+        int totalCount;
+        await using (var countCmd = new SqlCommand(countSql, connection))
+        {
+            totalCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync());
+        }
+
+        const string pageSql = """
+            SELECT
+                Id,
+                LTRIM(RTRIM(CONCAT(FirstName, N' ', LastName))) AS FullName,
+                Email,
+                [Role],
+                IsActive,
+                CreatedUtc
+            FROM Users
+            ORDER BY CreatedUtc DESC, Id DESC
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+            """;
+
+        var items = new List<UserListItem>();
+        await using var cmd = new SqlCommand(pageSql, connection);
+        cmd.Parameters.AddWithValue("@Offset", offset);
+        cmd.Parameters.AddWithValue("@PageSize", pageSize);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new UserListItem
+            {
+                Id = reader.GetInt32(0),
+                Name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                Email = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                Role = reader.IsDBNull(3) ? UserRoles.DefaultRoleCode : reader.GetString(3),
+                IsActive = !reader.IsDBNull(4) && reader.GetBoolean(4),
+                CreatedUtc = reader.IsDBNull(5) ? DateTime.UtcNow : reader.GetDateTime(5)
+            });
+        }
+
+        return new PagedUsersResult { TotalCount = totalCount, Items = items };
+    }
+
+    public async Task<UserForAdminEdit?> GetUserForAdminEditAsync(int userId)
+    {
+        if (userId <= 0)
+        {
+            return null;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string userSql = """
+            SELECT Id, FirstName, LastName, Email, [Role], IsActive
+            FROM Users
+            WHERE Id = @Id;
+            """;
+        await using var userCmd = new SqlCommand(userSql, connection);
+        userCmd.Parameters.AddWithValue("@Id", userId);
+        await using var ur = await userCmd.ExecuteReaderAsync();
+        if (!await ur.ReadAsync())
+        {
+            return null;
+        }
+
+        var id = ur.GetInt32(0);
+        var firstName = ur.IsDBNull(1) ? string.Empty : ur.GetString(1);
+        var lastName = ur.IsDBNull(2) ? string.Empty : ur.GetString(2);
+        var emailVal = ur.IsDBNull(3) ? string.Empty : ur.GetString(3);
+        var role = ur.IsDBNull(4) ? UserRoles.DefaultRoleCode : ur.GetString(4);
+        var isActive = !ur.IsDBNull(5) && ur.GetBoolean(5);
+        await ur.CloseAsync();
+
+        const string rightsSql = """
+            SELECT ProjectId
+            FROM UserProjectRights
+            WHERE UserId = @UserId
+            ORDER BY ProjectId;
+            """;
+        var projectIds = new List<int>();
+        await using var rightsCmd = new SqlCommand(rightsSql, connection);
+        rightsCmd.Parameters.AddWithValue("@UserId", userId);
+        await using var pr = await rightsCmd.ExecuteReaderAsync();
+        while (await pr.ReadAsync())
+        {
+            projectIds.Add(pr.GetInt32(0));
+        }
+
+        return new UserForAdminEdit
+        {
+            Id = id,
+            FirstName = firstName,
+            LastName = lastName,
+            Email = emailVal,
+            Role = role,
+            IsActive = isActive,
+            ProjectIds = projectIds
+        };
+    }
+
+    public async Task UpdateUserAdminAsync(int userId, UserAdminEditInput input)
+    {
+        if (userId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(userId));
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+        await using var tx = await connection.BeginTransactionAsync();
+
+        var email = input.Email.Trim().ToLowerInvariant();
+        const string emailDupSql = "SELECT COUNT(*) FROM Users WHERE Email = @Email AND Id <> @UserId;";
+        await using (var dupCmd = new SqlCommand(emailDupSql, connection, (SqlTransaction)tx))
+        {
+            dupCmd.Parameters.AddWithValue("@Email", email);
+            dupCmd.Parameters.AddWithValue("@UserId", userId);
+            if (Convert.ToInt32(await dupCmd.ExecuteScalarAsync()) > 0)
+            {
+                throw new InvalidOperationException("Another account already uses this email.");
+            }
+        }
+
+        var resolvedRole =
+            await ResolveRoleFromDatabaseAsync(connection, (SqlTransaction)tx, input.Role);
+        if (resolvedRole is null)
+        {
+            throw new InvalidOperationException("Unknown or invalid role.");
+        }
+
+        var actorId = (object?)GetActorUserId() ?? DBNull.Value;
+        var newPasswordTrimmed = input.NewPassword?.Trim();
+        var hasNewPassword = !string.IsNullOrEmpty(newPasswordTrimmed);
+
+        if (hasNewPassword)
+        {
+            const string updateSql = """
+                UPDATE Users
+                SET FirstName = @FirstName,
+                    LastName = @LastName,
+                    Email = @Email,
+                    PasswordHash = @PasswordHash,
+                    [Role] = @Role,
+                    IsActive = @IsActive,
+                    UpdatedUtc = SYSUTCDATETIME(),
+                    UpdatedBy = @UpdatedBy
+                WHERE Id = @UserId;
+                """;
+            await using var up = new SqlCommand(updateSql, connection, (SqlTransaction)tx);
+            up.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
+            up.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+            up.Parameters.AddWithValue("@Email", email);
+            up.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(newPasswordTrimmed!));
+            up.Parameters.AddWithValue("@Role", resolvedRole);
+            up.Parameters.AddWithValue("@IsActive", input.IsActive);
+            up.Parameters.AddWithValue("@UpdatedBy", actorId);
+            up.Parameters.AddWithValue("@UserId", userId);
+            if (await up.ExecuteNonQueryAsync() != 1)
+            {
+                throw new InvalidOperationException("User was not found or could not be updated.");
+            }
+        }
+        else
+        {
+            const string updateSql = """
+                UPDATE Users
+                SET FirstName = @FirstName,
+                    LastName = @LastName,
+                    Email = @Email,
+                    [Role] = @Role,
+                    IsActive = @IsActive,
+                    UpdatedUtc = SYSUTCDATETIME(),
+                    UpdatedBy = @UpdatedBy
+                WHERE Id = @UserId;
+                """;
+            await using var up = new SqlCommand(updateSql, connection, (SqlTransaction)tx);
+            up.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
+            up.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+            up.Parameters.AddWithValue("@Email", email);
+            up.Parameters.AddWithValue("@Role", resolvedRole);
+            up.Parameters.AddWithValue("@IsActive", input.IsActive);
+            up.Parameters.AddWithValue("@UpdatedBy", actorId);
+            up.Parameters.AddWithValue("@UserId", userId);
+            if (await up.ExecuteNonQueryAsync() != 1)
+            {
+                throw new InvalidOperationException("User was not found or could not be updated.");
+            }
+        }
+
+        const string deleteRightsSql = "DELETE FROM UserProjectRights WHERE UserId = @UserId;";
+        await using (var del = new SqlCommand(deleteRightsSql, connection, (SqlTransaction)tx))
+        {
+            del.Parameters.AddWithValue("@UserId", userId);
+            await del.ExecuteNonQueryAsync();
+        }
+
+        if (input.ProjectIds.Count > 0)
+        {
+            const string insertProjectRightsSql = """
+                INSERT INTO UserProjectRights (UserId, ProjectId, CreatedUtc, CreatedBy)
+                SELECT @UserId, p.Id, SYSUTCDATETIME(), @ActorUserId
+                FROM Projects p
+                WHERE p.Id = @ProjectId AND p.IsActive = 1
+                AND NOT EXISTS (SELECT 1 FROM UserProjectRights upr WHERE upr.UserId = @UserId AND upr.ProjectId = p.Id);
+                """;
+
+            foreach (var projectId in input.ProjectIds.Distinct().Where(x => x > 0))
+            {
+                await using var rightsCmd = new SqlCommand(insertProjectRightsSql, connection, (SqlTransaction)tx);
+                rightsCmd.Parameters.AddWithValue("@UserId", userId);
+                rightsCmd.Parameters.AddWithValue("@ProjectId", projectId);
+                rightsCmd.Parameters.AddWithValue("@ActorUserId", actorId);
+                await rightsCmd.ExecuteNonQueryAsync();
+            }
+        }
+
+        await tx.CommitAsync();
     }
 
     public async Task<string?> GetUserDisplayNameByEmailAsync(string email)
@@ -1928,6 +2334,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     LastName NVARCHAR(80) NOT NULL,
                     Email NVARCHAR(200) NOT NULL UNIQUE,
                     PasswordHash NVARCHAR(255) NOT NULL,
+                    [Role] NVARCHAR(20) NOT NULL CONSTRAINT DF_Users_Role DEFAULT (N'ReadOnly'),
                     IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive DEFAULT (1),
                     CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_Users_CreatedUtc DEFAULT (SYSUTCDATETIME()),
                     UpdatedUtc DATETIME2(3) NULL,
@@ -1995,6 +2402,22 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     CONSTRAINT FK_ProjectWorkflows_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
                     CONSTRAINT FK_ProjectWorkflows_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
                 );
+            END;
+
+            IF OBJECT_ID(N'UserProjectRights', N'U') IS NULL
+            BEGIN
+                CREATE TABLE UserProjectRights
+                (
+                    UserId INT NOT NULL,
+                    ProjectId INT NOT NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_UserProjectRights_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    CreatedBy INT NULL,
+                    CONSTRAINT PK_UserProjectRights PRIMARY KEY (UserId, ProjectId),
+                    CONSTRAINT FK_UserProjectRights_Users FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE,
+                    CONSTRAINT FK_UserProjectRights_Projects FOREIGN KEY (ProjectId) REFERENCES Projects(Id) ON DELETE CASCADE,
+                    CONSTRAINT FK_UserProjectRights_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id)
+                );
+                CREATE INDEX IX_UserProjectRights_ProjectId ON UserProjectRights(ProjectId);
             END;
 
             IF OBJECT_ID(N'Issues', N'U') IS NULL
@@ -2265,8 +2688,104 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             END;
 
             /* Align existing minimal schemas with WorkOps/Database/fresh-db.sql (needed by audit triggers). */
+            IF OBJECT_ID(N'Roles', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Roles
+                (
+                    [Code] NVARCHAR(20) NOT NULL PRIMARY KEY,
+                    [Name] NVARCHAR(100) NOT NULL,
+                    [Description] NVARCHAR(400) NULL,
+                    IsSystemRole BIT NOT NULL CONSTRAINT DF_Roles_IsSystemRole DEFAULT(1)
+                );
+            END;
+            MERGE Roles AS t
+            USING (VALUES
+                (N'Admin', N'Admin', N'User and access management; read-only on projects and work items.'),
+                (N'ProjectAdmin', N'Manager / Project Admin', N'Manages teams and projects; can onboard users.'),
+                (N'Contributor', N'Editor / Contributor', N'Can create and update work items.'),
+                (N'ReadOnly', N'Viewer / ReadOnly', N'Can view data but cannot modify business data.')
+            ) AS s([Code], [Name], [Description])
+            ON t.[Code] = s.[Code]
+            WHEN MATCHED THEN UPDATE SET t.[Name] = s.[Name], t.[Description] = s.[Description], t.IsSystemRole = 1
+            WHEN NOT MATCHED THEN
+                INSERT ([Code], [Name], [Description], IsSystemRole) VALUES (s.[Code], s.[Name], s.[Description], 1);
+
+            IF OBJECT_ID(N'Permissions', N'U') IS NULL
+            BEGIN
+                CREATE TABLE Permissions
+                (
+                    [Code] NVARCHAR(64) NOT NULL CONSTRAINT PK_Permissions PRIMARY KEY,
+                    [Description] NVARCHAR(400) NULL
+                );
+            END;
+            IF OBJECT_ID(N'RolePermissions', N'U') IS NULL
+            BEGIN
+                CREATE TABLE RolePermissions
+                (
+                    RoleCode NVARCHAR(20) NOT NULL,
+                    PermissionCode NVARCHAR(64) NOT NULL,
+                    CONSTRAINT PK_RolePermissions PRIMARY KEY (RoleCode, PermissionCode),
+                    CONSTRAINT FK_RolePermissions_Roles FOREIGN KEY (RoleCode) REFERENCES Roles([Code]),
+                    CONSTRAINT FK_RolePermissions_Permissions FOREIGN KEY (PermissionCode) REFERENCES Permissions([Code])
+                );
+            END;
+
+            MERGE Permissions AS tp
+            USING (VALUES
+                (N'Users.Manage', N'Manage users and onboarding.'),
+                (N'Projects.Manage', N'Create and configure projects.'),
+                (N'WorkItems.Edit', N'Create and update issues / work items.'),
+                (N'Reports.View', N'Access reporting and dashboards.')
+            ) AS sp([Code], [Description])
+            ON tp.[Code] = sp.[Code]
+            WHEN MATCHED THEN UPDATE SET tp.[Description] = sp.[Description]
+            WHEN NOT MATCHED THEN
+                INSERT ([Code], [Description]) VALUES (sp.[Code], sp.[Description]);
+
+            MERGE RolePermissions AS trp
+            USING (VALUES
+                (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
+                (N'ProjectAdmin', N'Users.Manage'), (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
+                (N'Contributor', N'WorkItems.Edit')
+            ) AS srp(RoleCode, PermissionCode)
+            ON trp.RoleCode = srp.RoleCode AND trp.PermissionCode = srp.PermissionCode
+            WHEN NOT MATCHED THEN
+                INSERT (RoleCode, PermissionCode) VALUES (srp.RoleCode, srp.PermissionCode);
+
+            IF OBJECT_ID(N'RolePermissions', N'U') IS NOT NULL
+                DELETE FROM RolePermissions WHERE RoleCode = N'Contributor' AND PermissionCode = N'Reports.View';
+
             IF COL_LENGTH('Users', 'IsActive') IS NULL
                 ALTER TABLE Users ADD IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive_Rtm DEFAULT(1);
+            IF COL_LENGTH('Users', 'Role') IS NULL
+                ALTER TABLE Users ADD [Role] NVARCHAR(20) NULL;
+            IF COL_LENGTH('Users', 'Role') IS NOT NULL
+                EXEC(N'UPDATE Users SET [Role] = N''ReadOnly'' WHERE [Role] IS NULL;');
+            IF COL_LENGTH('Users', 'Role') IS NOT NULL
+                EXEC(N'
+                    UPDATE Users
+                    SET [Role] = CASE [Role]
+                        WHEN N''User'' THEN N''Contributor''
+                        WHEN N''Manager'' THEN N''ProjectAdmin''
+                        WHEN N''Editor'' THEN N''Contributor''
+                        WHEN N''Viewer'' THEN N''ReadOnly''
+                        ELSE [Role]
+                    END
+                    WHERE [Role] IN (N''User'', N''Manager'', N''Editor'', N''Viewer'');
+                ');
+            IF COL_LENGTH('Users', 'Role') IS NOT NULL
+                EXEC(N'ALTER TABLE Users ALTER COLUMN [Role] NVARCHAR(20) NOT NULL;');
+            IF COL_LENGTH('Users', 'Role') IS NOT NULL
+                EXEC(N'
+                    IF NOT EXISTS (SELECT 1 FROM Users WHERE [Role] = N''Admin'' AND IsActive = 1)
+                       AND EXISTS (SELECT 1 FROM Users)
+                    BEGIN
+                        UPDATE Users SET [Role] = N''Admin'' WHERE Id = (SELECT TOP 1 Id FROM Users ORDER BY Id);
+                    END
+                ');
+            IF COL_LENGTH('Users', 'Role') IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = N'FK_Users_Roles' AND parent_object_id = OBJECT_ID(N'Users'))
+                EXEC(N'ALTER TABLE Users ADD CONSTRAINT FK_Users_Roles FOREIGN KEY ([Role]) REFERENCES Roles([Code]);');
             IF COL_LENGTH('Users', 'UpdatedUtc') IS NULL
                 ALTER TABLE Users ADD UpdatedUtc DATETIME2(3) NULL;
             IF COL_LENGTH('Projects', 'IsActive') IS NULL
@@ -2743,21 +3262,21 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         _logger.LogInformation("Seeding WorkOps sample data.");
         var hash = BCrypt.Net.BCrypt.HashPassword("Test@123");
 
-        var users = new (string First, string Last, string Email)[]
+        var users = new (string First, string Last, string Email, string Role)[]
         {
-            ("Ava", "Patel", "ava.patel@seed.local"),
-            ("Noah", "Kim", "noah.kim@seed.local"),
-            ("Maya", "Chen", "maya.chen@seed.local"),
-            ("Liam", "Scott", "liam.scott@seed.local"),
-            ("Sara", "Ali", "sara.ali@seed.local"),
-            ("Emma", "Reed", "emma.reed@seed.local"),
-            ("Ibrahim", "Khan", "ibrahim.khan@seed.local"),
-            ("Jules", "Martin", "jules.martin@seed.local")
+            ("Ava", "Patel", "ava.patel@seed.local", UserRoles.Admin),
+            ("Noah", "Kim", "noah.kim@seed.local", UserRoles.ProjectAdmin),
+            ("Maya", "Chen", "maya.chen@seed.local", UserRoles.Contributor),
+            ("Liam", "Scott", "liam.scott@seed.local", UserRoles.Contributor),
+            ("Sara", "Ali", "sara.ali@seed.local", UserRoles.ReadOnly),
+            ("Emma", "Reed", "emma.reed@seed.local", UserRoles.Contributor),
+            ("Ibrahim", "Khan", "ibrahim.khan@seed.local", UserRoles.ReadOnly),
+            ("Jules", "Martin", "jules.martin@seed.local", UserRoles.Contributor)
         };
 
         const string userSql = """
-            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc)
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), NULL);
+            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
+            VALUES (@FirstName, @LastName, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL);
             """;
 
         foreach (var user in users)
@@ -2767,6 +3286,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             command.Parameters.AddWithValue("@LastName", user.Last);
             command.Parameters.AddWithValue("@Email", user.Email);
             command.Parameters.AddWithValue("@PasswordHash", hash);
+            command.Parameters.AddWithValue("@Role", user.Role);
             await command.ExecuteNonQueryAsync();
         }
 

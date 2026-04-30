@@ -99,15 +99,27 @@ public sealed class SlidingSessionMiddleware
             return;
         }
 
+        var role = await _repository.GetUserRoleByEmailAsync(email);
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            await _repository.RevokeUserSessionAsync(sessionId);
+            _jwt.ClearAuthCookies(context);
+            await _next(context);
+            return;
+        }
+
         var newRaw = _jwt.CreateRawRefreshToken();
         var newHash = JwtTokenService.HashRefreshTokenStatic(newRaw);
         await _repository.UpdateSessionRefreshAndActivityAsync(sessionId, newHash, now);
 
         var emailNorm = email.Trim().ToLowerInvariant();
+        var permissions = await _repository.GetPermissionsForRoleAsync(role);
         _jwt.SetAuthCookies(
             context,
             session.UserId,
             emailNorm,
+            role,
+            permissions,
             sessionId,
             newRaw,
             AuthCookies.IsRememberMeFromRequest(context.Request));

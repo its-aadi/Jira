@@ -1,7 +1,9 @@
 @page "{id:int}"
 @model WorkOps.Pages.Issues.DetailsModel
+@using WorkOps.Services
 @{
     ViewData["Title"] = Model.Issue?.IssueKey ?? "Issue";
+    var canEditWorkItems = User.CanEditWorkItems();
 }
 
 @if (Model.Issue is null)
@@ -34,12 +36,14 @@ else
                 <div class="issue-summary">@Model.Issue.Summary</div>
                 <div class="issue-description">@Model.Issue.Description</div>
 
-                <div class="create-form-card issue-edit-card">
-                    <h2 class="issue-form-title">Edit details</h2>
-                    <p class="page-muted">Update only the fields that need changes. Reporter is read-only.</p>
-                    <p class="page-muted mb-2">Recommended path: @Model.DeliveryStatusPath</p>
+                @if (canEditWorkItems)
+                {
+                    <div class="create-form-card issue-edit-card">
+                        <h2 class="issue-form-title">Edit details</h2>
+                        <p class="page-muted">Update only the fields that need changes. Reporter is read-only.</p>
+                        <p class="page-muted mb-2">Recommended path: @Model.DeliveryStatusPath</p>
 
-                    <form method="post" asp-page-handler="Edit" class="mt-4 issue-edit-form">
+                        <form method="post" asp-page-handler="Edit" class="mt-4 issue-edit-form">
                         <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
                         <div class="field-grid">
                             <div class="form-field">
@@ -130,30 +134,34 @@ else
                                 <span asp-validation-for="Edit.EndDate" class="text-danger"></span>
                             </div>
                         </div>
-                        <div class="mt-4">
-                            <button type="submit" class="WorkOps-button WorkOps-button-primary">Save changes</button>
-                        </div>
-                    </form>
-                </div>
+                            <div class="mt-4">
+                                <button type="submit" class="WorkOps-button WorkOps-button-primary">Save changes</button>
+                            </div>
+                        </form>
+                    </div>
+                }
 
                 <div class="section-title">Comments</div>
 
-                <form method="post" asp-page-handler="Comment" class="comment-box">
-                    <div class="form-field">
-                        <label>Author</label>
-                        <div class="form-readonly-value">@(Model.CommentAuthorDisplay ?? "—")</div>
-                    </div>
-                    <div class="form-field mt-3">
-                        <label asp-for="Comment.Body"></label>
-                        <input type="hidden" asp-for="Comment.MentionedUserIdsCsv" />
-                        <textarea asp-for="Comment.Body"
-                                  class="WorkOps-mentions-autocomplete"
-                                  data-mention-search-endpoint="/api/users/mention-search"
-                                  data-mentions-hidden-id="Comment_MentionedUserIdsCsv"></textarea>
-                        <span asp-validation-for="Comment.Body" class="text-danger"></span>
-                    </div>
-                    <button type="submit" class="WorkOps-button WorkOps-button-primary mt-3">Add comment</button>
-                </form>
+                @if (canEditWorkItems)
+                {
+                    <form method="post" asp-page-handler="Comment" class="comment-box">
+                        <div class="form-field">
+                            <label>Author</label>
+                            <div class="form-readonly-value">@(Model.CommentAuthorDisplay ?? "—")</div>
+                        </div>
+                        <div class="form-field mt-3">
+                            <label asp-for="Comment.Body"></label>
+                            <input type="hidden" asp-for="Comment.MentionedUserIdsCsv" />
+                            <textarea asp-for="Comment.Body"
+                                      class="WorkOps-mentions-autocomplete"
+                                      data-mention-search-endpoint="/api/users/mention-search"
+                                      data-mentions-hidden-id="Comment_MentionedUserIdsCsv"></textarea>
+                            <span asp-validation-for="Comment.Body" class="text-danger"></span>
+                        </div>
+                        <button type="submit" class="WorkOps-button WorkOps-button-primary mt-3">Add comment</button>
+                    </form>
+                }
 
                 @foreach (var comment in Model.Issue.Comments)
                 {

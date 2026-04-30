@@ -20,36 +20,16 @@ public class SignupModel : PageModel
     [BindProperty]
     public SignupInput Input { get; set; } = new();
 
-    public void OnGet()
+    public IActionResult OnGet()
     {
+        TempData.SetInfo("Self signup is disabled. Contact an administrator to onboard you.");
+        return RedirectToPage("/Auth/Login");
     }
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!ModelState.IsValid)
-        {
-            return Page();
-        }
-
-        try
-        {
-            await _repository.CreateUserAsync(new UserCreateInput
-            {
-                FirstName = Input.FirstName,
-                LastName = Input.LastName,
-                Email = Input.Email,
-                Password = Input.Password
-            });
-        }
-        catch (InvalidOperationException ex)
-        {
-            ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.Email)}", ex.Message);
-            TempData.SetError(ex.Message);
-            return Page();
-        }
-
-        TempData.SetSuccess("Account created successfully.");
-        return RedirectToPage("/Auth/Login", new { registered = true });
+        TempData.SetInfo("Self signup is disabled. Contact an administrator to onboard you.");
+        return RedirectToPage("/Auth/Login");
     }
 
     public class SignupInput
