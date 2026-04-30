@@ -137,17 +137,6 @@ public class DetailsModel : PageModel
 
         if (!ModelState.IsValid)
         {
-            var validationDetails = ModelState
-                .Where(kvp => kvp.Value is { Errors.Count: > 0 })
-                .SelectMany(kvp => kvp.Value!.Errors.Select(err =>
-                    $"{kvp.Key}: {(string.IsNullOrWhiteSpace(err.ErrorMessage) ? "Invalid value" : err.ErrorMessage)}"))
-                .ToList();
-
-            if (validationDetails.Count > 0)
-            {
-                ModelState.AddModelError(string.Empty, "Validation debug: " + string.Join(" | ", validationDetails));
-            }
-
             return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: true);
         }
 
@@ -207,7 +196,9 @@ public class DetailsModel : PageModel
             Status = Issue.Status,
             Assignee = Issue.Assignee,
             Reporter = Issue.Reporter,
-            StoryPoints = Issue.StoryPoints
+            StoryPoints = Issue.StoryPoints,
+            StartDate = Issue.StartDate,
+            EndDate = Issue.EndDate
         };
     }
 

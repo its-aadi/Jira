@@ -689,8 +689,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                    i.IssueType, i.Priority, i.Status,
                    CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName,
                    CONCAT(ur.FirstName, ' ', ur.LastName) AS ReporterName,
-                   i.StoryPoints, i.CreatedUtc, ISNULL(i.UpdatedUtc, i.CreatedUtc),
-                   pl.ParentIssueId, parent.IssueKey, parent.Title, parent.IssueType
+                   i.StoryPoints, i.StartDate, i.EndDate, i.CreatedUtc, ISNULL(i.UpdatedUtc, i.CreatedUtc),
+                   pl.ParentIssueId, parent.IssueKey, parent.Title, parent.IssueType, parent.StartDate, parent.EndDate
             FROM Issues i
             INNER JOIN Projects p ON p.Id = i.ProjectId
             INNER JOIN Users ua ON ua.Id = i.AssigneeUserId
@@ -725,12 +725,16 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             Assignee = reader.GetString(11),
             Reporter = reader.GetString(12),
             StoryPoints = reader.IsDBNull(13) ? null : reader.GetInt32(13),
-            CreatedUtc = reader.GetDateTime(14),
-            UpdatedUtc = reader.GetDateTime(15),
-            ParentIssueId = reader.IsDBNull(16) ? null : reader.GetInt32(16),
-            ParentIssueKey = reader.IsDBNull(17) ? null : reader.GetString(17),
-            ParentTitle = reader.IsDBNull(18) ? null : reader.GetString(18),
-            ParentIssueType = reader.IsDBNull(19) ? null : reader.GetString(19)
+            StartDate = reader.IsDBNull(14) ? null : reader.GetDateTime(14),
+            EndDate = reader.IsDBNull(15) ? null : reader.GetDateTime(15),
+            CreatedUtc = reader.GetDateTime(16),
+            UpdatedUtc = reader.GetDateTime(17),
+            ParentIssueId = reader.IsDBNull(18) ? null : reader.GetInt32(18),
+            ParentIssueKey = reader.IsDBNull(19) ? null : reader.GetString(19),
+            ParentTitle = reader.IsDBNull(20) ? null : reader.GetString(20),
+            ParentIssueType = reader.IsDBNull(21) ? null : reader.GetString(21),
+            ParentStartDate = reader.IsDBNull(22) ? null : reader.GetDateTime(22),
+            ParentEndDate = reader.IsDBNull(23) ? null : reader.GetDateTime(23)
         };
 
         await reader.CloseAsync();
@@ -816,7 +820,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await connection.OpenAsync();
 
         const string sql = """
-            SELECT i.Id, CONCAT(i.IssueKey, N' — ', i.Title) AS Lbl
+            SELECT i.Id, CONCAT(i.IssueKey, N' — ', i.Title) AS Lbl, i.StartDate, i.EndDate
             FROM Issues i
             WHERE i.ProjectId = @ProjectId AND i.IssueType = @Type
             ORDER BY i.IssueKey;
@@ -829,13 +833,19 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            list.Add(new LookupItem { Id = reader.GetInt32(0), Label = reader.GetString(1) });
+            list.Add(new LookupItem
+            {
+                Id = reader.GetInt32(0),
+                Label = reader.GetString(1),
+                StartDate = reader.IsDBNull(2) ? null : reader.GetDateTime(2),
+                EndDate = reader.IsDBNull(3) ? null : reader.GetDateTime(3)
+            });
         }
 
         return list;
     }
 
-    public async Task<string?> GetParentLinkValidationErrorAsync(int projectId, int? parentIssueId, string newIssueType)
+    public async Task<string?> GetParentLinkValidationErrorAsync(int projectId, int? parentIssueId, string newIssueType, DateTime? childStartDate, DateTime? childEndDate)
     {
         if (string.Equals(newIssueType, IssueTypeExtensions.Epic, StringComparison.Ordinal))
         {
@@ -851,7 +861,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 return "Select the epic this user story belongs to.";
             }
 
-            return await VerifyParentIssueTypeAsync(projectId, parentIssueId.Value, IssueTypeExtensions.Epic, "The parent must be an epic in the same project.");
+            var parentErr = await VerifyParentIssueTypeAsync(projectId, parentIssueId.Value, IssueTypeExtensions.Epic, "The parent must be an epic in the same project.");
+            if (parentErr is not null)
+            {
+                return parentErr;
+            }
+
+            return await ValidateChildDateRangeAgainstParentAsync(parentIssueId.Value, childStartDate, childEndDate);
         }
 
         if (string.Equals(newIssueType, IssueTypeExtensions.Task, StringComparison.Ordinal) ||
@@ -862,11 +878,17 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 return "Select a user story to link this work item to.";
             }
 
-            return await VerifyParentIssueTypeAsync(
+            var parentErr = await VerifyParentIssueTypeAsync(
                 projectId,
                 parentIssueId.Value,
                 IssueTypeExtensions.Story,
                 "The parent must be a user story in the same project.");
+            if (parentErr is not null)
+            {
+                return parentErr;
+            }
+
+            return await ValidateChildDateRangeAgainstParentAsync(parentIssueId.Value, childStartDate, childEndDate);
         }
 
         return null;
@@ -890,9 +912,9 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
             const string insertSql = """
                 INSERT INTO Issues
-                (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, Status, AssigneeUserId, ReporterUserId, StoryPoints, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, Status, AssigneeUserId, ReporterUserId, StoryPoints, StartDate, EndDate, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
                 VALUES
-                (@ProjectId, @IssueKey, @Title, @Summary, @Description, @IssueType, @Priority, @Status, @AssigneeUserId, @ReporterUserId, @StoryPoints, SYSUTCDATETIME(), NULL, @By, NULL);
+                (@ProjectId, @IssueKey, @Title, @Summary, @Description, @IssueType, @Priority, @Status, @AssigneeUserId, @ReporterUserId, @StoryPoints, @StartDate, @EndDate, SYSUTCDATETIME(), NULL, @By, NULL);
                 SELECT CAST(SCOPE_IDENTITY() AS INT);
                 """;
 
@@ -909,6 +931,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             command.Parameters.AddWithValue("@ReporterUserId", reporterUserId);
             command.Parameters.AddWithValue("@By", by);
             command.Parameters.Add("@StoryPoints", SqlDbType.Int).Value = input.StoryPoints ?? (object)DBNull.Value;
+            command.Parameters.Add("@StartDate", SqlDbType.Date).Value = input.StartDate?.Date ?? (object)DBNull.Value;
+            command.Parameters.Add("@EndDate", SqlDbType.Date).Value = input.EndDate?.Date ?? (object)DBNull.Value;
 
             var issueId = Convert.ToInt32(await command.ExecuteScalarAsync());
             if (!string.Equals(input.IssueType, IssueTypeExtensions.Epic, StringComparison.Ordinal) &&
@@ -969,6 +993,15 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim());
             var actorUserId = GetActorUserId() ?? assigneeUserId;
             var by = (object)actorUserId;
+            var parentIssueId = await GetParentIssueIdForChildAsync(connection, transaction, issueId);
+            if (parentIssueId.HasValue)
+            {
+                var parentDateErr = await ValidateChildDateRangeAgainstParentAsync(parentIssueId.Value, input.StartDate, input.EndDate);
+                if (parentDateErr is not null)
+                {
+                    throw new InvalidOperationException(parentDateErr);
+                }
+            }
 
             const string sql = """
                 UPDATE Issues
@@ -980,6 +1013,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     Status = @Status,
                     AssigneeUserId = @AssigneeUserId,
                     StoryPoints = @StoryPoints,
+                    StartDate = @StartDate,
+                    EndDate = @EndDate,
                     UpdatedUtc = SYSUTCDATETIME(),
                     UpdatedBy = @UpdatedBy
                 WHERE Id = @Id
@@ -992,6 +1027,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                      OR ISNULL(Status, N'') <> ISNULL(@Status, N'')
                      OR ISNULL(AssigneeUserId, -1) <> ISNULL(@AssigneeUserId, -1)
                      OR ISNULL(StoryPoints, -2147483648) <> ISNULL(@StoryPoints, -2147483648)
+                     OR ISNULL(StartDate, CONVERT(date, '0001-01-01')) <> ISNULL(@StartDate, CONVERT(date, '0001-01-01'))
+                     OR ISNULL(EndDate, CONVERT(date, '0001-01-01')) <> ISNULL(@EndDate, CONVERT(date, '0001-01-01'))
                   );
                 """;
 
@@ -1005,6 +1042,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             command.Parameters.AddWithValue("@AssigneeUserId", assigneeUserId);
             command.Parameters.AddWithValue("@UpdatedBy", by);
             command.Parameters.Add("@StoryPoints", SqlDbType.Int).Value = input.StoryPoints ?? (object)DBNull.Value;
+            command.Parameters.Add("@StartDate", SqlDbType.Date).Value = input.StartDate?.Date ?? (object)DBNull.Value;
+            command.Parameters.Add("@EndDate", SqlDbType.Date).Value = input.EndDate?.Date ?? (object)DBNull.Value;
             command.Parameters.AddWithValue("@Id", issueId);
             await command.ExecuteNonQueryAsync();
 
@@ -1805,6 +1844,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     AssigneeUserId INT NOT NULL,
                     ReporterUserId INT NOT NULL,
                     StoryPoints INT NULL,
+                    StartDate DATE NULL,
+                    EndDate DATE NULL,
                     CreatedUtc DATETIME2 NOT NULL,
                     UpdatedUtc DATETIME2 NULL,
                     CreatedBy INT NULL,
@@ -1815,6 +1856,16 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                     CONSTRAINT FK_Issues_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
                     CONSTRAINT FK_Issues_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
                 );
+            END;
+
+            IF COL_LENGTH(N'Issues', N'StartDate') IS NULL
+            BEGIN
+                ALTER TABLE Issues ADD StartDate DATE NULL;
+            END;
+
+            IF COL_LENGTH(N'Issues', N'EndDate') IS NULL
+            BEGIN
+                ALTER TABLE Issues ADD EndDate DATE NULL;
             END;
 
             IF OBJECT_ID(N'IssueParentLinks', N'U') IS NULL
@@ -2642,6 +2693,71 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         return null;
+    }
+
+    private async Task<string?> ValidateChildDateRangeAgainstParentAsync(int parentIssueId, DateTime? childStartDate, DateTime? childEndDate)
+    {
+        if (!childStartDate.HasValue && !childEndDate.HasValue)
+        {
+            return null;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        const string sql = "SELECT StartDate, EndDate FROM Issues WHERE Id = @Id;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Id", parentIssueId);
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return "The selected parent issue was not found.";
+        }
+
+        var parentStart = reader.IsDBNull(0) ? (DateTime?)null : reader.GetDateTime(0);
+        var parentEnd = reader.IsDBNull(1) ? (DateTime?)null : reader.GetDateTime(1);
+        var start = childStartDate?.Date;
+        var end = childEndDate?.Date;
+
+        if (parentStart.HasValue && start.HasValue && start.Value < parentStart.Value.Date)
+        {
+            return "Start date cannot be earlier than the linked parent item's start date.";
+        }
+
+        if (parentStart.HasValue && end.HasValue && end.Value < parentStart.Value.Date)
+        {
+            return "End date cannot be earlier than the linked parent item's start date.";
+        }
+
+        if (parentEnd.HasValue && start.HasValue && start.Value > parentEnd.Value.Date)
+        {
+            return "Start date cannot be later than the linked parent item's end date.";
+        }
+
+        if (parentEnd.HasValue && end.HasValue && end.Value > parentEnd.Value.Date)
+        {
+            return "End date cannot be later than the linked parent item's end date.";
+        }
+
+        return null;
+    }
+
+    private static async Task<int?> GetParentIssueIdForChildAsync(SqlConnection connection, SqlTransaction transaction, int childIssueId)
+    {
+        const string sql = """
+            SELECT ParentIssueId
+            FROM IssueParentLinks
+            WHERE ChildIssueId = @ChildIssueId;
+            """;
+
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@ChildIssueId", childIssueId);
+        var result = await command.ExecuteScalarAsync();
+        if (result is null or DBNull)
+        {
+            return null;
+        }
+
+        return Convert.ToInt32(result);
     }
 
     private async Task<int> EnsureUserByDisplayNameAsync(SqlConnection connection, SqlTransaction? tx, string displayName)

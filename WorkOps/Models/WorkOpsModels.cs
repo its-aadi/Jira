@@ -78,6 +78,8 @@ public sealed class IssueDetails
     public string Assignee { get; init; } = string.Empty;
     public string Reporter { get; init; } = string.Empty;
     public int? StoryPoints { get; init; }
+    public DateTime? StartDate { get; init; }
+    public DateTime? EndDate { get; init; }
     public DateTime CreatedUtc { get; init; }
     public DateTime UpdatedUtc { get; init; }
     public List<IssueComment> Comments { get; init; } = [];
@@ -87,6 +89,8 @@ public sealed class IssueDetails
     public string? ParentIssueKey { get; init; }
     public string? ParentTitle { get; init; }
     public string? ParentIssueType { get; init; }
+    public DateTime? ParentStartDate { get; init; }
+    public DateTime? ParentEndDate { get; init; }
 
     public List<LinkedIssueRef> ChildIssues { get; init; } = [];
 }
@@ -107,7 +111,7 @@ public sealed class IssueComment
     public DateTime CreatedUtc { get; init; }
 }
 
-public sealed class IssueCreateInput
+public sealed class IssueCreateInput : IValidatableObject
 {
     [Required]
     [Display(Name = "Project")]
@@ -145,9 +149,27 @@ public sealed class IssueCreateInput
     [Range(0, 50)]
     public int? StoryPoints { get; set; }
 
+    [Display(Name = "Start date")]
+    [DataType(DataType.Date)]
+    public DateTime? StartDate { get; set; }
+
+    [Display(Name = "End date")]
+    [DataType(DataType.Date)]
+    public DateTime? EndDate { get; set; }
+
     /// <summary>Epic id when <see cref="IssueType"/> is Story; user story id when type is Task or Bug.</summary>
     [Display(Name = "Link to parent")]
     public int? ParentIssueId { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (StartDate.HasValue && EndDate.HasValue && StartDate.Value.Date > EndDate.Value.Date)
+        {
+            yield return new ValidationResult(
+                "End date must be on or after start date.",
+                [nameof(StartDate), nameof(EndDate)]);
+        }
+    }
 }
 
 public sealed class ProjectCreateInput
@@ -224,7 +246,7 @@ public sealed class UserCreateInput
     public string Password { get; set; } = string.Empty;
 }
 
-public sealed class IssueEditInput
+public sealed class IssueEditInput : IValidatableObject
 {
     [Required, StringLength(140)]
     public string Title { get; set; } = string.Empty;
@@ -257,6 +279,24 @@ public sealed class IssueEditInput
     [Display(Name = "Story points")]
     [Range(0, 50)]
     public int? StoryPoints { get; set; }
+
+    [Display(Name = "Start date")]
+    [DataType(DataType.Date)]
+    public DateTime? StartDate { get; set; }
+
+    [Display(Name = "End date")]
+    [DataType(DataType.Date)]
+    public DateTime? EndDate { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (StartDate.HasValue && EndDate.HasValue && StartDate.Value.Date > EndDate.Value.Date)
+        {
+            yield return new ValidationResult(
+                "End date must be on or after start date.",
+                [nameof(StartDate), nameof(EndDate)]);
+        }
+    }
 }
 
 public sealed class CommentInput
@@ -276,6 +316,8 @@ public sealed class LookupItem
 {
     public int Id { get; init; }
     public string Label { get; init; } = string.Empty;
+    public DateTime? StartDate { get; init; }
+    public DateTime? EndDate { get; init; }
 }
 
 public sealed class UserNotification

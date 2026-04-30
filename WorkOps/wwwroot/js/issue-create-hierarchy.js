@@ -29,9 +29,58 @@
       var o = document.createElement('option');
       o.value = String(it.id);
       o.textContent = it.label;
+      if (it.startDate) o.dataset.startDate = String(it.startDate);
+      if (it.endDate) o.dataset.endDate = String(it.endDate);
       if (keep && o.value === keep) o.selected = true;
       select.appendChild(o);
     });
+  }
+
+  function enforceDateRange() {
+    var parentSel = $('#Input_ParentIssueId');
+    var startInput = $('#Input_StartDate');
+    var endInput = $('#Input_EndDate');
+    if (!parentSel || !startInput || !endInput) return;
+
+    var selected = parentSel.options[parentSel.selectedIndex];
+    var parentStart = selected && selected.dataset ? (selected.dataset.startDate || '') : '';
+    var parentEnd = selected && selected.dataset ? (selected.dataset.endDate || '') : '';
+
+    if (parentStart) {
+      startInput.min = parentStart;
+      endInput.min = parentStart;
+    } else {
+      startInput.removeAttribute('min');
+      endInput.removeAttribute('min');
+    }
+
+    if (parentEnd) {
+      startInput.max = parentEnd;
+      endInput.max = parentEnd;
+    } else {
+      startInput.removeAttribute('max');
+      endInput.removeAttribute('max');
+    }
+
+    if (startInput.value && startInput.min && startInput.value < startInput.min) {
+      startInput.value = startInput.min;
+    }
+    if (startInput.value && startInput.max && startInput.value > startInput.max) {
+      startInput.value = startInput.max;
+    }
+    if (endInput.value && endInput.min && endInput.value < endInput.min) {
+      endInput.value = endInput.min;
+    }
+    if (endInput.value && endInput.max && endInput.value > endInput.max) {
+      endInput.value = endInput.max;
+    }
+
+    if (startInput.value) {
+      endInput.min = endInput.min ? (endInput.min > startInput.value ? endInput.min : startInput.value) : startInput.value;
+      if (endInput.value && endInput.value < startInput.value) {
+        endInput.value = startInput.value;
+      }
+    }
   }
 
   function refresh() {
@@ -54,6 +103,7 @@
       parentSel.disabled = true;
       parentSel.value = '';
       if (hint) hint.removeAttribute('hidden');
+      enforceDateRange();
       return;
     }
 
@@ -69,16 +119,29 @@
     var url = root + '/' + encodeURIComponent(pid) + '/link-options?kind=' + encodeURIComponent(kind);
     fetch(url, { credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
-      .then(function (data) { setParentOptions(parentSel, Array.isArray(data) ? data : [], parentSel.value); })
-      .catch(function () { setParentOptions(parentSel, [], ''); });
+      .then(function (data) {
+        setParentOptions(parentSel, Array.isArray(data) ? data : [], parentSel.value);
+        enforceDateRange();
+      })
+      .catch(function () {
+        setParentOptions(parentSel, [], '');
+        enforceDateRange();
+      });
   }
 
   function boot() {
     var typeSel = $('#Input_IssueType');
     var projectSel = $('#Input_ProjectId');
+    var parentSel = $('#Input_ParentIssueId');
+    var startInput = $('#Input_StartDate');
+    var endInput = $('#Input_EndDate');
     if (!typeSel) return;
     if (typeSel) typeSel.addEventListener('change', function () { refresh(); });
     if (projectSel) projectSel.addEventListener('change', function () { refresh(); });
+    if (parentSel) parentSel.addEventListener('change', enforceDateRange);
+    if (startInput) startInput.addEventListener('change', enforceDateRange);
+    if (endInput) endInput.addEventListener('change', enforceDateRange);
+    refresh();
   }
 
   if (document.readyState === 'loading') {

@@ -135,7 +135,13 @@ app.MapGet("/api/projects/{projectId:int}/link-options", async (int projectId, s
             ? IssueTypeExtensions.Epic
             : IssueTypeExtensions.Story;
         var list = await repository.GetIssuesForParentLinkAsync(projectId, parentType);
-        return Results.Json(list.Select(x => new { x.Id, x.Label }).ToList());
+        return Results.Json(list.Select(x => new
+        {
+            x.Id,
+            x.Label,
+            startDate = x.StartDate?.ToString("yyyy-MM-dd"),
+            endDate = x.EndDate?.ToString("yyyy-MM-dd")
+        }).ToList());
     })
     .RequireAuthorization();
 

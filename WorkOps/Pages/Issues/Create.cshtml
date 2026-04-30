@@ -103,6 +103,18 @@
                         <label asp-for="Input.StoryPoints"></label>
                         <input asp-for="Input.StoryPoints" />
                     </div>
+
+                    <div class="form-field">
+                        <label asp-for="Input.StartDate"></label>
+                        <input asp-for="Input.StartDate" type="date" id="Input_StartDate" class="WorkOps-calendar-only" />
+                        <span asp-validation-for="Input.StartDate" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field">
+                        <label asp-for="Input.EndDate"></label>
+                        <input asp-for="Input.EndDate" type="date" id="Input_EndDate" class="WorkOps-calendar-only" />
+                        <span asp-validation-for="Input.EndDate" class="text-danger"></span>
+                    </div>
                 </div>
 
                 <div class="mt-4 d-flex gap-2">
@@ -130,4 +142,5 @@
     <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/mentions-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/issue-create-hierarchy.js" asp-append-version="true"></script>
+    <script src="~/js/date-input-calendar-only.js" asp-append-version="true"></script>
 }

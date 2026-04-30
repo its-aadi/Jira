@@ -90,6 +90,8 @@ CREATE TABLE dbo.Issues
     AssigneeUserId   INT               NOT NULL,
     ReporterUserId   INT               NOT NULL,
     StoryPoints      INT               NULL,
+    StartDate        DATE              NULL,
+    EndDate          DATE              NULL,
     CreatedUtc       DATETIME2(3)      NOT NULL CONSTRAINT DF_Issues_CreatedUtc DEFAULT (SYSUTCDATETIME()),
     UpdatedUtc       DATETIME2(3)      NOT NULL CONSTRAINT DF_Issues_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
     CreatedBy        INT               NULL,
@@ -104,7 +106,8 @@ CREATE TABLE dbo.Issues
     CONSTRAINT CK_Issues_Status CHECK ([Status] IN (N'Backlog', N'InProgress', N'InReview', N'Done')),
     CONSTRAINT CK_Issues_Priority CHECK (Priority IN (N'Low', N'Medium', N'High')),
     CONSTRAINT CK_Issues_IssueType CHECK (IssueType IN (N'Story', N'Task', N'Bug', N'Epic')),
-    CONSTRAINT CK_Issues_StoryPoints CHECK (StoryPoints IS NULL OR StoryPoints BETWEEN 0 AND 50)
+    CONSTRAINT CK_Issues_StoryPoints CHECK (StoryPoints IS NULL OR StoryPoints BETWEEN 0 AND 50),
+    CONSTRAINT CK_Issues_DateRange CHECK (StartDate IS NULL OR EndDate IS NULL OR StartDate <= EndDate)
 );
 GO
 

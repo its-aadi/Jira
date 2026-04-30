@@ -107,6 +107,26 @@ else
                                 <input asp-for="Edit.StoryPoints" />
                                 <span asp-validation-for="Edit.StoryPoints" class="text-danger"></span>
                             </div>
+                            <div class="form-field">
+                                <label asp-for="Edit.StartDate"></label>
+                                <input asp-for="Edit.StartDate"
+                                       type="date"
+                                       id="Edit_StartDate"
+                                       class="WorkOps-calendar-only"
+                                       min="@(Model.Issue.ParentStartDate?.ToString("yyyy-MM-dd"))"
+                                       max="@(Model.Issue.ParentEndDate?.ToString("yyyy-MM-dd"))" />
+                                <span asp-validation-for="Edit.StartDate" class="text-danger"></span>
+                            </div>
+                            <div class="form-field">
+                                <label asp-for="Edit.EndDate"></label>
+                                <input asp-for="Edit.EndDate"
+                                       type="date"
+                                       id="Edit_EndDate"
+                                       class="WorkOps-calendar-only"
+                                       min="@(Model.Issue.ParentStartDate?.ToString("yyyy-MM-dd"))"
+                                       max="@(Model.Issue.ParentEndDate?.ToString("yyyy-MM-dd"))" />
+                                <span asp-validation-for="Edit.EndDate" class="text-danger"></span>
+                            </div>
                         </div>
                         <div class="mt-4">
                             <button type="submit" class="WorkOps-button WorkOps-button-primary">Save changes</button>
@@ -188,6 +208,16 @@ else
                     <div class="side-value">@(Model.Issue.StoryPoints?.ToString() ?? "Not set")</div>
                 </div>
 
+                <div class="side-section">
+                    <label class="side-label">Start date</label>
+                    <div class="side-value">@(Model.Issue.StartDate?.ToString("dd MMM yyyy") ?? "Not set")</div>
+                </div>
+
+                <div class="side-section">
+                    <label class="side-label">End date</label>
+                    <div class="side-value">@(Model.Issue.EndDate?.ToString("dd MMM yyyy") ?? "Not set")</div>
+                </div>
+
                 <div class="side-dates">
                     <div>Created - @Model.Issue.CreatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</div>
                     <div>Updated - @Model.Issue.UpdatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</div>
@@ -201,4 +231,5 @@ else
     <partial name="_ValidationScriptsPartial" />
     <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/mentions-autocomplete.js" asp-append-version="true"></script>
+    <script src="~/js/date-input-calendar-only.js" asp-append-version="true"></script>
 }

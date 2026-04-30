@@ -49,5 +49,5 @@ public interface IWorkOpsRepository
     Task<IReadOnlyList<LookupItem>> GetIssuesForParentLinkAsync(int projectId, string requiredParentIssueType);
 
     /// <summary>Null if the parent id is valid for the new type and project; otherwise an error message for ModelState.</summary>
-    Task<string?> GetParentLinkValidationErrorAsync(int projectId, int? parentIssueId, string newIssueType);
+    Task<string?> GetParentLinkValidationErrorAsync(int projectId, int? parentIssueId, string newIssueType, DateTime? childStartDate, DateTime? childEndDate);
 }

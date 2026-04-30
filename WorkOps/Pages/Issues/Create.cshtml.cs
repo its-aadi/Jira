@@ -89,7 +89,9 @@ public class CreateModel : PageModel
         var linkErr = await _repository.GetParentLinkValidationErrorAsync(
             Input.ProjectId,
             Input.ParentIssueId,
-            Input.IssueType);
+            Input.IssueType,
+            Input.StartDate,
+            Input.EndDate);
         if (linkErr is not null)
         {
             ModelState.AddModelError("Input.ParentIssueId", linkErr);
