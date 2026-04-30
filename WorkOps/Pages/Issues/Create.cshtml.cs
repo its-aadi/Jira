@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using WorkOps.Models;
 using WorkOps.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -124,6 +125,11 @@ public class CreateModel : PageModel
         if (!Statuses.Contains(Input.Status, StringComparer.OrdinalIgnoreCase))
         {
             ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.Status)}", "Invalid status for this project's workflow.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Input.MentionedUserIdsCsv))
+        {
+            Input.MentionedUserIdsCsv = await ResolveMentionedUserIdsCsvFromTextAsync(Input.Description);
         }
 
         if ((Input.Description?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Input.MentionedUserIdsCsv))
@@ -326,5 +332,46 @@ public class CreateModel : PageModel
         }
 
         return warnings;
+    }
+
+    private async Task<string?> ResolveMentionedUserIdsCsvFromTextAsync(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || !text.Contains('@', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var matches = Regex.Matches(text, @"@([A-Za-z][A-Za-z0-9._-]*(?:\s+[A-Za-z][A-Za-z0-9._-]*)*)");
+        if (matches.Count == 0)
+        {
+            return null;
+        }
+
+        var names = matches
+            .Select(m => m.Groups[1].Value.Trim())
+            .Where(name => name.Length >= 2)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .ToList();
+
+        if (names.Count == 0)
+        {
+            return null;
+        }
+
+        var ids = new HashSet<int>();
+        foreach (var name in names)
+        {
+            var candidates = await _repository.SearchUsersForMentionsAsync(name, 20);
+            var matched = candidates.FirstOrDefault(x => string.Equals(x.Label, name, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+            {
+                ids.Add(matched.Id);
+            }
+        }
+
+        return ids.Count == 0
+            ? null
+            : string.Join(",", ids.OrderBy(id => id));
     }
 }

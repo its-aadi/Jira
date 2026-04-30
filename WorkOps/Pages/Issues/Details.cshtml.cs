@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using WorkOps.Models;
 using WorkOps.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -75,6 +76,11 @@ public class DetailsModel : PageModel
         ModelState.ClearValidationState($"{nameof(Comment)}.{nameof(Comment.Author)}");
         TryValidateModel(Comment, nameof(Comment));
 
+        if (string.IsNullOrWhiteSpace(Comment.MentionedUserIdsCsv))
+        {
+            Comment.MentionedUserIdsCsv = await ResolveMentionedUserIdsCsvFromTextAsync(Comment.Body);
+        }
+
         if ((Comment.Body?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Comment.MentionedUserIdsCsv))
         {
             ModelState.AddModelError(
@@ -139,6 +145,11 @@ public class DetailsModel : PageModel
         if (!Statuses.Contains(Edit.Status, StringComparer.OrdinalIgnoreCase))
         {
             ModelState.AddModelError($"{nameof(Edit)}.{nameof(Edit.Status)}", "Invalid status for this project's workflow.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Edit.MentionedUserIdsCsv))
+        {
+            Edit.MentionedUserIdsCsv = await ResolveMentionedUserIdsCsvFromTextAsync(Edit.Description);
         }
 
         if ((Edit.Description?.Contains('@') ?? false) && string.IsNullOrWhiteSpace(Edit.MentionedUserIdsCsv))
@@ -308,6 +319,47 @@ public class DetailsModel : PageModel
 
     private static bool IsInAppUrl(string url, string appBase) =>
         url.Length > 0 && url.StartsWith(appBase, StringComparison.OrdinalIgnoreCase);
+
+    private async Task<string?> ResolveMentionedUserIdsCsvFromTextAsync(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || !text.Contains('@', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var matches = Regex.Matches(text, @"@([A-Za-z][A-Za-z0-9._-]*(?:\s+[A-Za-z][A-Za-z0-9._-]*)*)");
+        if (matches.Count == 0)
+        {
+            return null;
+        }
+
+        var names = matches
+            .Select(m => m.Groups[1].Value.Trim())
+            .Where(name => name.Length >= 2)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .ToList();
+
+        if (names.Count == 0)
+        {
+            return null;
+        }
+
+        var ids = new HashSet<int>();
+        foreach (var name in names)
+        {
+            var candidates = await _repository.SearchUsersForMentionsAsync(name, 20);
+            var matched = candidates.FirstOrDefault(x => string.Equals(x.Label, name, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+            {
+                ids.Add(matched.Id);
+            }
+        }
+
+        return ids.Count == 0
+            ? null
+            : string.Join(",", ids.OrderBy(id => id));
+    }
 
     private async Task<List<string>> CollectSoftWarningsAsync(IssueDetails currentIssue)
     {
