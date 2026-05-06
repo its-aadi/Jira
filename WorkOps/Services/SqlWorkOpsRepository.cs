@@ -149,8 +149,9 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
 
+        var actorUserId = GetActorUserId();
         var projects = await GetProjectSummariesAsync(connection);
-        var issues = await GetIssueSummariesAsync(connection, search, status, null);
+        var issues = await GetIssueSummariesAsync(connection, search, status, null, actorUserId: actorUserId);
 
         foreach (var issue in issues)
         {
@@ -187,13 +188,14 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        var actorUserId = GetActorUserId();
         var projects = await GetProjectSummariesAsync(connection);
         if (projects.Count == 0)
         {
             return Array.Empty<ProjectSummary>();
         }
 
-        var issues = await GetIssueSummariesAsync(connection, null, null, null);
+        var issues = await GetIssueSummariesAsync(connection, null, null, null, actorUserId: actorUserId);
         foreach (var issue in issues)
         {
             if (!projects.TryGetValue(issue.ProjectKey, out var project))
@@ -218,17 +220,25 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        var actorUserId = GetActorUserId();
 
         const string sql = """
             SELECT p.Id, p.[Key], p.[Name], p.[Description], p.DeliveryModel,
                    CONCAT(u.FirstName, ' ', u.LastName) AS LeadName
             FROM Projects p
             INNER JOIN Users u ON u.Id = p.LeadUserId
-            WHERE p.Id = @Id;
+            WHERE p.Id = @Id
+              AND (@ActorUserId IS NULL OR EXISTS (
+                    SELECT 1
+                    FROM UserProjectRights upr
+                    WHERE upr.ProjectId = p.Id
+                      AND upr.UserId = @ActorUserId
+              ));
             """;
 
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@Id", projectId);
+        command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
 
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync())
@@ -250,7 +260,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         project.Contributors.AddRange(await GetProjectContributorsAsync(connection, projectId));
 
-        var issues = await GetIssueSummariesAsync(connection, null, null, projectId);
+        var issues = await GetIssueSummariesAsync(connection, null, null, projectId, actorUserId: actorUserId);
         if (filterAssigneeUserId is int onlyAssignee && onlyAssignee > 0)
         {
             issues = issues.Where(x => x.AssigneeUserId == onlyAssignee).ToList();
@@ -385,6 +395,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        var actorUserId = GetActorUserId();
         return await GetIssueSummariesAsync(
             connection,
             filter.Search,
@@ -392,7 +403,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             projectId,
             filter.IssueType,
             filter.Priority,
-            filter.Assignee);
+            filter.Assignee,
+            actorUserId);
     }
 
     public async Task<ProjectWorkflowConfig> GetProjectWorkflowAsync(int projectId)
@@ -1317,14 +1329,22 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
+        var actorUserId = GetActorUserId();
 
         const string sql = """
             SELECT Id, CONCAT([Key], ' - ', [Name])
             FROM Projects
+            WHERE (@ActorUserId IS NULL OR EXISTS (
+                    SELECT 1
+                    FROM UserProjectRights upr
+                    WHERE upr.ProjectId = Projects.Id
+                      AND upr.UserId = @ActorUserId
+            ))
             ORDER BY [Name];
             """;
 
         await using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync();
         var items = new List<LookupItem>();
         while (await reader.ReadAsync())
@@ -2305,14 +2325,22 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
     private async Task<Dictionary<string, ProjectSummary>> GetProjectSummariesAsync(SqlConnection connection)
     {
+        var actorUserId = GetActorUserId();
         const string sql = """
             SELECT p.Id, p.[Key], p.[Name], p.[Description], p.DeliveryModel,
                    CONCAT(u.FirstName, ' ', u.LastName) AS LeadName
             FROM Projects p
-            INNER JOIN Users u ON u.Id = p.LeadUserId;
+            INNER JOIN Users u ON u.Id = p.LeadUserId
+            WHERE (@ActorUserId IS NULL OR EXISTS (
+                    SELECT 1
+                    FROM UserProjectRights upr
+                    WHERE upr.ProjectId = p.Id
+                      AND upr.UserId = @ActorUserId
+            ));
             """;
 
         await using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync();
         var result = new Dictionary<string, ProjectSummary>(StringComparer.OrdinalIgnoreCase);
         while (await reader.ReadAsync())
@@ -2375,7 +2403,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         int? projectId,
         string? issueType = null,
         string? priority = null,
-        string? assigneeSubstr = null)
+        string? assigneeSubstr = null,
+        int? actorUserId = null)
     {
         const string sql = """
             SELECT i.Id, i.IssueKey, i.Title, i.Summary, p.[Key], i.Priority, i.Status, i.IssueType,
@@ -2384,6 +2413,15 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             INNER JOIN Projects p ON p.Id = i.ProjectId
             INNER JOIN Users ua ON ua.Id = i.AssigneeUserId
             WHERE (@ProjectId IS NULL OR i.ProjectId = @ProjectId)
+              AND (
+                    @ActorUserId IS NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM UserProjectRights upr
+                        WHERE upr.ProjectId = i.ProjectId
+                          AND upr.UserId = @ActorUserId
+                    )
+                  )
               AND (@Status IS NULL OR @Status = N'' OR i.Status = @Status)
               AND (@IssueType IS NULL OR @IssueType = N'' OR i.IssueType = @IssueType)
               AND (@Priority IS NULL OR @Priority = N'' OR i.Priority = @Priority)
@@ -2405,6 +2443,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@ProjectId", SqlDbType.Int).Value = projectId ?? (object)DBNull.Value;
+        command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
         command.Parameters.Add("@Status", SqlDbType.NVarChar, 40).Value = string.IsNullOrWhiteSpace(status) ? DBNull.Value : status;
         command.Parameters.Add("@Search", SqlDbType.NVarChar, 140).Value = string.IsNullOrWhiteSpace(search) ? DBNull.Value : search;
         command.Parameters.Add("@IssueType", SqlDbType.NVarChar, 24).Value = string.IsNullOrWhiteSpace(issueType) ? DBNull.Value : issueType;
