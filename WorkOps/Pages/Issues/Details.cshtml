@@ -141,6 +141,42 @@ else
                     </div>
                 }
 
+                <div class="section-title">Attachments</div>
+                @if (canEditWorkItems)
+                {
+                    <form method="post" asp-page-handler="UploadAttachment" enctype="multipart/form-data" class="comment-box">
+                        <div class="form-field">
+                            <label for="AttachmentFile">Upload document or image</label>
+                            <div id="issueEditUploadDropzone" class="WorkOps-upload-dropzone">
+                                <input id="AttachmentFile" asp-for="AttachmentFile" type="file" class="d-none" />
+                                <div class="WorkOps-upload-dropzone-icon">📎</div>
+                                <div class="WorkOps-upload-dropzone-title">Drag and drop a file here</div>
+                                <div class="page-muted">or click to choose file</div>
+                                <div class="page-muted small mt-1">Allowed: images, PDF, DOC/DOCX, XLS/XLSX, TXT (max 10 MB)</div>
+                            </div>
+                            <ul id="issueEditUploadFileList" class="list-unstyled small mt-2 mb-0"></ul>
+                        </div>
+                        <button type="submit" class="WorkOps-button WorkOps-button-primary mt-3">Upload file</button>
+                    </form>
+                }
+
+                @if (Model.Issue.Attachments.Count == 0)
+                {
+                    <p class="page-muted">No attachments yet.</p>
+                }
+                else
+                {
+                    <ul class="list-unstyled mb-3">
+                        @foreach (var file in Model.Issue.Attachments)
+                        {
+                            <li class="d-flex justify-content-between align-items-center py-1 border-bottom">
+                                <a asp-page-handler="Attachment" asp-route-id="@Model.Issue.Id" asp-route-attachmentId="@file.Id">@file.FileName</a>
+                                <small class="text-muted">@((file.FileSizeBytes / 1024.0).ToString("0.#")) KB · @file.UploadedBy · @file.CreatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</small>
+                            </li>
+                        }
+                    </ul>
+                }
+
                 <div class="section-title">Comments</div>
 
                 @if (canEditWorkItems)
@@ -257,4 +293,46 @@ else
     <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/mentions-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/date-input-calendar-only.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            var dropzone = document.getElementById('issueEditUploadDropzone');
+            var input = document.getElementById('AttachmentFile');
+            var list = document.getElementById('issueEditUploadFileList');
+            if (!dropzone || !input || !list) return;
+
+            function renderList() {
+                list.innerHTML = '';
+                if (!input.files || input.files.length === 0) return;
+                var f = input.files[0];
+                var li = document.createElement('li');
+                li.className = 'py-1 border-bottom';
+                li.textContent = f.name + ' (' + (f.size / 1024).toFixed(1) + ' KB)';
+                list.appendChild(li);
+            }
+
+            dropzone.addEventListener('click', function () { input.click(); });
+            input.addEventListener('change', renderList);
+
+            ['dragenter', 'dragover'].forEach(function (ev) {
+                dropzone.addEventListener(ev, function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dropzone.classList.add('is-drag-over');
+                });
+            });
+            ['dragleave', 'drop'].forEach(function (ev) {
+                dropzone.addEventListener(ev, function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dropzone.classList.remove('is-drag-over');
+                });
+            });
+
+            dropzone.addEventListener('drop', function (e) {
+                if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+                input.files = e.dataTransfer.files;
+                renderList();
+            });
+        })();
+    </script>
 }

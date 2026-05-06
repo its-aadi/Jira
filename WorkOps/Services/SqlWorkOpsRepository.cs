@@ -1265,17 +1265,48 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             ORDER BY c.CreatedUtc DESC;
             """;
 
-        await using var commentCommand = new SqlCommand(commentSql, connection);
-        commentCommand.Parameters.AddWithValue("@IssueId", issueId);
-        await using var commentReader = await commentCommand.ExecuteReaderAsync();
-        while (await commentReader.ReadAsync())
+        await using (var commentCommand = new SqlCommand(commentSql, connection))
         {
-            issue.Comments.Add(new IssueComment
+            commentCommand.Parameters.AddWithValue("@IssueId", issueId);
+            await using var commentReader = await commentCommand.ExecuteReaderAsync();
+            while (await commentReader.ReadAsync())
             {
-                Id = commentReader.GetInt32(0),
-                Author = commentReader.GetString(1),
-                Body = commentReader.GetString(2),
-                CreatedUtc = commentReader.GetDateTime(3)
+                issue.Comments.Add(new IssueComment
+                {
+                    Id = commentReader.GetInt32(0),
+                    Author = commentReader.GetString(1),
+                    Body = commentReader.GetString(2),
+                    CreatedUtc = commentReader.GetDateTime(3)
+                });
+            }
+        }
+
+        const string attachmentSql = """
+            SELECT
+                a.Id,
+                a.FileName,
+                a.ContentType,
+                a.FileSizeBytes,
+                a.CreatedUtc,
+                CONCAT(u.FirstName, ' ', u.LastName) AS UploadedBy
+            FROM IssueAttachments a
+            INNER JOIN Users u ON u.Id = a.UploadedByUserId
+            WHERE a.IssueId = @IssueId
+            ORDER BY a.CreatedUtc DESC, a.Id DESC;
+            """;
+        await using var attachmentCmd = new SqlCommand(attachmentSql, connection);
+        attachmentCmd.Parameters.AddWithValue("@IssueId", issueId);
+        await using var attachmentReader = await attachmentCmd.ExecuteReaderAsync();
+        while (await attachmentReader.ReadAsync())
+        {
+            issue.Attachments.Add(new IssueAttachmentSummary
+            {
+                Id = attachmentReader.GetInt32(0),
+                FileName = attachmentReader.IsDBNull(1) ? "attachment" : attachmentReader.GetString(1),
+                ContentType = attachmentReader.IsDBNull(2) ? "application/octet-stream" : attachmentReader.GetString(2),
+                FileSizeBytes = attachmentReader.IsDBNull(3) ? 0 : attachmentReader.GetInt64(3),
+                CreatedUtc = attachmentReader.IsDBNull(4) ? DateTime.UtcNow : attachmentReader.GetDateTime(4),
+                UploadedBy = attachmentReader.IsDBNull(5) ? string.Empty : attachmentReader.GetString(5)
             });
         }
 
@@ -1638,6 +1669,107 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             await transaction.RollbackAsync();
             throw;
         }
+    }
+
+    public async Task<int> AddIssueAttachmentAsync(int issueId, string fileName, string contentType, byte[] content)
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+        await using var tx = (SqlTransaction)await connection.BeginTransactionAsync();
+
+        try
+        {
+            var actorUserId = GetActorUserId();
+            if (actorUserId is null)
+            {
+                throw new InvalidOperationException("You must be signed in to upload attachments.");
+            }
+
+            const string issueExistsSql = "SELECT COUNT(*) FROM Issues WHERE Id = @IssueId;";
+            await using (var existsCmd = new SqlCommand(issueExistsSql, connection, tx))
+            {
+                existsCmd.Parameters.AddWithValue("@IssueId", issueId);
+                if (Convert.ToInt32(await existsCmd.ExecuteScalarAsync()) == 0)
+                {
+                    throw new InvalidOperationException("Issue not found.");
+                }
+            }
+
+            const string insertSql = """
+                INSERT INTO IssueAttachments
+                (
+                    IssueId, FileName, ContentType, FileSizeBytes, Content,
+                    UploadedByUserId, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy
+                )
+                VALUES
+                (
+                    @IssueId, @FileName, @ContentType, @FileSizeBytes, @Content,
+                    @UploadedByUserId, SYSUTCDATETIME(), NULL, @CreatedBy, NULL
+                );
+                SELECT CAST(SCOPE_IDENTITY() AS INT);
+                """;
+            await using var insert = new SqlCommand(insertSql, connection, tx);
+            insert.Parameters.AddWithValue("@IssueId", issueId);
+            insert.Parameters.AddWithValue("@FileName", fileName);
+            insert.Parameters.AddWithValue("@ContentType", contentType);
+            insert.Parameters.AddWithValue("@FileSizeBytes", (long)content.LongLength);
+            insert.Parameters.Add("@Content", SqlDbType.VarBinary, -1).Value = content;
+            insert.Parameters.AddWithValue("@UploadedByUserId", actorUserId.Value);
+            insert.Parameters.AddWithValue("@CreatedBy", actorUserId.Value);
+            var attachmentId = Convert.ToInt32(await insert.ExecuteScalarAsync());
+
+            const string touchIssueSql = """
+                UPDATE Issues
+                SET UpdatedUtc = SYSUTCDATETIME(), UpdatedBy = @UpdatedBy
+                WHERE Id = @IssueId;
+                """;
+            await using var touch = new SqlCommand(touchIssueSql, connection, tx);
+            touch.Parameters.AddWithValue("@UpdatedBy", actorUserId.Value);
+            touch.Parameters.AddWithValue("@IssueId", issueId);
+            await touch.ExecuteNonQueryAsync();
+
+            await tx.CommitAsync();
+            return attachmentId;
+        }
+        catch
+        {
+            await tx.RollbackAsync();
+            throw;
+        }
+    }
+
+    public async Task<IssueAttachmentDownload?> GetIssueAttachmentAsync(int attachmentId)
+    {
+        if (attachmentId <= 0)
+        {
+            return null;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT Id, IssueId, FileName, ContentType, Content
+            FROM IssueAttachments
+            WHERE Id = @Id;
+            """;
+        await using var cmd = new SqlCommand(sql, connection);
+        cmd.Parameters.AddWithValue("@Id", attachmentId);
+        await using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess);
+        if (!await reader.ReadAsync())
+        {
+            return null;
+        }
+
+        return new IssueAttachmentDownload
+        {
+            Id = reader.GetInt32(0),
+            IssueId = reader.GetInt32(1),
+            FileName = reader.IsDBNull(2) ? "attachment" : reader.GetString(2),
+            ContentType = reader.IsDBNull(3) ? "application/octet-stream" : reader.GetString(3),
+            Content = reader.IsDBNull(4) ? [] : (byte[])reader[4]
+        };
     }
 
     public async Task<int> GetUnreadNotificationCountAsync(int userId)
@@ -2513,6 +2645,29 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 );
             END;
 
+            IF OBJECT_ID(N'IssueAttachments', N'U') IS NULL
+            BEGIN
+                CREATE TABLE IssueAttachments
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    IssueId INT NOT NULL,
+                    FileName NVARCHAR(260) NOT NULL,
+                    ContentType NVARCHAR(120) NOT NULL,
+                    FileSizeBytes BIGINT NOT NULL,
+                    Content VARBINARY(MAX) NOT NULL,
+                    UploadedByUserId INT NOT NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_IssueAttachments_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_IssueAttachments_Issues FOREIGN KEY (IssueId) REFERENCES Issues(Id) ON DELETE CASCADE,
+                    CONSTRAINT FK_IssueAttachments_Users_UploadedBy FOREIGN KEY (UploadedByUserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_IssueAttachments_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_IssueAttachments_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id)
+                );
+                CREATE INDEX IX_IssueAttachments_IssueId_CreatedUtc ON IssueAttachments(IssueId, CreatedUtc DESC);
+            END;
+
             IF OBJECT_ID(N'Notifications', N'U') IS NULL
             BEGIN
                 CREATE TABLE Notifications
@@ -2701,7 +2856,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             MERGE Roles AS t
             USING (VALUES
                 (N'Admin', N'Admin', N'User and access management; read-only on projects and work items.'),
-                (N'ProjectAdmin', N'Manager / Project Admin', N'Manages teams and projects; can onboard users.'),
+                (N'ProjectAdmin', N'Manager / Project Admin', N'Manages projects and work items, but not user administration.'),
                 (N'Contributor', N'Editor / Contributor', N'Can create and update work items.'),
                 (N'ReadOnly', N'Viewer / ReadOnly', N'Can view data but cannot modify business data.')
             ) AS s([Code], [Name], [Description])
@@ -2745,7 +2900,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             MERGE RolePermissions AS trp
             USING (VALUES
                 (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
-                (N'ProjectAdmin', N'Users.Manage'), (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
+                (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
                 (N'Contributor', N'WorkItems.Edit')
             ) AS srp(RoleCode, PermissionCode)
             ON trp.RoleCode = srp.RoleCode AND trp.PermissionCode = srp.PermissionCode
@@ -2754,6 +2909,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
             IF OBJECT_ID(N'RolePermissions', N'U') IS NOT NULL
                 DELETE FROM RolePermissions WHERE RoleCode = N'Contributor' AND PermissionCode = N'Reports.View';
+            IF OBJECT_ID(N'RolePermissions', N'U') IS NOT NULL
+                DELETE FROM RolePermissions WHERE RoleCode = N'ProjectAdmin' AND PermissionCode = N'Users.Manage';
 
             IF COL_LENGTH('Users', 'IsActive') IS NULL
                 ALTER TABLE Users ADD IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive_Rtm DEFAULT(1);

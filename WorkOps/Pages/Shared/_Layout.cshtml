@@ -46,6 +46,31 @@
     var canManageProjects = User.CanManageProjects();
     var canEditWorkItems = User.CanEditWorkItems();
     var canManageUsers = User.CanManageUsers();
+    var sidebarProjects = await Repository.GetProjectsListAsync();
+    int? currentProjectId = null;
+    if (int.TryParse(ViewContext.RouteData.Values["id"]?.ToString(), out var routeProjectId) && routeProjectId > 0)
+    {
+        currentProjectId = routeProjectId;
+    }
+    else if (int.TryParse(ViewContext.HttpContext.Request.Query["id"], out var parsedProjectId) && parsedProjectId > 0)
+    {
+        currentProjectId = parsedProjectId;
+    }
+    else if (int.TryParse(ViewContext.HttpContext.Request.Query["projectId"], out var parsedProjectId2) && parsedProjectId2 > 0)
+    {
+        currentProjectId = parsedProjectId2;
+    }
+    else if (int.TryParse(ViewContext.HttpContext.Request.Query["projectid"], out var parsedProjectId3) && parsedProjectId3 > 0)
+    {
+        currentProjectId = parsedProjectId3;
+    }
+
+    var isProjectPages = pathNoQuery.StartsWith("/Projects/WorkItems", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/Details", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/Edit", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/Workflow", StringComparison.OrdinalIgnoreCase)
+        || (string.Equals(pageKey, "index", StringComparison.OrdinalIgnoreCase) && currentProjectId is not null);
+    var isProjectsGroupActive = isNavProjectList || isProjectPages;
     var isNavAdminUsers = leftNav == "adminUsers"
         || pathNoQuery.StartsWith("/admin/users", StringComparison.OrdinalIgnoreCase)
         || pathNoQuery.StartsWith("/admin/onboarding", StringComparison.OrdinalIgnoreCase);
@@ -80,7 +105,7 @@
         </a>
 
         <button type="button" class="navbar-left-item sidebar-open-toggle" aria-controls="project-sidebar" aria-expanded="false" aria-label="Open project menu">
-            <span class="sidebar-open-toggle-icon" aria-hidden="true">☰</span>
+            <span class="sidebar-open-toggle-icon" aria-hidden="true">&#9776;</span>
         </button>
 
         @if (canEditWorkItems)
@@ -99,12 +124,12 @@
                data-initial-unread="@unreadNotificationCount"
                asp-page="/Notifications/Index"
                title="Notifications">
-                🔔
+                &#128276;
                 @if (unreadNotificationCount > 0)
                 {
                     <span class="navbar-left-notification-badge">@Math.Min(unreadNotificationCount, 99)</span>
                 }
-            </a>
+                </a>
             <div class="dropend navbar-left-user" role="group">
                 <button type="button"
                         class="navbar-left-avatar dropdown-toggle"
@@ -157,7 +182,26 @@
 
         <nav class="project-nav">
             <a class="@(isNavKanban ? "active" : string.Empty)" asp-page="/Dashboard">Workspace</a>
-            <a class="@(isNavProjectList ? "active" : string.Empty)" asp-page="/Projects/Index">List view</a>
+            <div class="project-nav-group">
+                <button type="button"
+                        class="project-nav-toggle @(isProjectsGroupActive ? "active" : string.Empty)"
+                        data-projects-toggle="true"
+                        aria-expanded="@(isProjectsGroupActive ? "true" : "false")">
+                    <span>Projects</span>
+                    <span class="project-nav-toggle-caret" aria-hidden="true">&#9662;</span>
+                </button>
+                <div class="project-nav-children @(isProjectsGroupActive ? "is-open" : string.Empty)" data-projects-children="true">
+                    <a class="project-nav-child @(isNavProjectList ? "active" : string.Empty)" asp-page="/Projects/Index">List view</a>
+                    @foreach (var p in sidebarProjects)
+                    {
+                        var isActiveProject = isProjectPages && currentProjectId == p.Id;
+                        <a class="project-nav-child @(isActiveProject ? "active" : string.Empty)"
+                           asp-page="/Projects/Details"
+                           asp-route-id="@p.Id"
+                           title="@p.Name">@p.Key &mdash; @p.Name</a>
+                    }
+                </div>
+            </div>
             @if (canManageUsers)
             {
                 <a class="@(isNavAdminUsers ? "active" : string.Empty)" asp-page="/Admin/Users">Users</a>
@@ -179,6 +223,18 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
     <script src="~/js/realtime-notifications.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            var toggle = document.querySelector('[data-projects-toggle="true"]');
+            var children = document.querySelector('[data-projects-children="true"]');
+            if (!toggle || !children) return;
+
+            toggle.addEventListener('click', function () {
+                var open = children.classList.toggle('is-open');
+                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+        })();
+    </script>
     <script>
         (function () {
             var iv = setInterval(function () { sessionPing(); }, 4 * 60 * 1000);

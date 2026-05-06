@@ -54,6 +54,8 @@ public interface IWorkOpsRepository
     Task UpdateIssueStatusAsync(int issueId, string status);
     Task UpdateIssueAsync(int issueId, IssueEditInput input);
     Task AddCommentAsync(int issueId, CommentInput input);
+    Task<int> AddIssueAttachmentAsync(int issueId, string fileName, string contentType, byte[] content);
+    Task<IssueAttachmentDownload?> GetIssueAttachmentAsync(int attachmentId);
     Task<int> GetUnreadNotificationCountAsync(int userId);
     Task<IReadOnlyList<UserNotification>> GetNotificationsAsync(int userId, int take);
     Task MarkAllNotificationsReadAsync(int userId);

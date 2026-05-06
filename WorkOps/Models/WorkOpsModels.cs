@@ -86,6 +86,7 @@ public sealed class IssueDetails
     public DateTime CreatedUtc { get; init; }
     public DateTime UpdatedUtc { get; init; }
     public List<IssueComment> Comments { get; init; } = [];
+    public List<IssueAttachmentSummary> Attachments { get; init; } = [];
 
     /// <summary>Parent issue (epic for a story, or user story for task/bug), if linked.</summary>
     public int? ParentIssueId { get; init; }
@@ -112,6 +113,25 @@ public sealed class IssueComment
     public string Author { get; init; } = string.Empty;
     public string Body { get; init; } = string.Empty;
     public DateTime CreatedUtc { get; init; }
+}
+
+public sealed class IssueAttachmentSummary
+{
+    public int Id { get; init; }
+    public string FileName { get; init; } = string.Empty;
+    public string ContentType { get; init; } = "application/octet-stream";
+    public long FileSizeBytes { get; init; }
+    public DateTime CreatedUtc { get; init; }
+    public string UploadedBy { get; init; } = string.Empty;
+}
+
+public sealed class IssueAttachmentDownload
+{
+    public int Id { get; init; }
+    public int IssueId { get; init; }
+    public string FileName { get; init; } = string.Empty;
+    public string ContentType { get; init; } = "application/octet-stream";
+    public byte[] Content { get; init; } = [];
 }
 
 public sealed class IssueCreateInput : IValidatableObject

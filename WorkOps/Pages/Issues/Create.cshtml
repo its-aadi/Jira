@@ -21,7 +21,7 @@
                 <span class="ms-2">(@Model.DeliveryStatusPath)</span>
             </p>
 
-            <form method="post" class="mt-4">
+            <form method="post" class="mt-4" enctype="multipart/form-data">
                 <input type="hidden" asp-for="ReturnUrl" />
                 <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
 
@@ -70,6 +70,18 @@
                                   data-mention-search-endpoint="/api/users/mention-search"
                                   data-mentions-hidden-id="Input_MentionedUserIdsCsv"></textarea>
                         <span asp-validation-for="Input.Description" class="text-danger"></span>
+                    </div>
+
+                    <div class="form-field full">
+                        <label>Attachments</label>
+                        <div id="issueUploadDropzone" class="WorkOps-upload-dropzone">
+                            <input id="AttachmentFiles" asp-for="AttachmentFiles" type="file" multiple class="d-none" />
+                            <div class="WorkOps-upload-dropzone-icon">📎</div>
+                            <div class="WorkOps-upload-dropzone-title">Drag and drop files here</div>
+                            <div class="page-muted">or click to choose files</div>
+                            <div class="page-muted small mt-1">Allowed: images, PDF, DOC/DOCX, XLS/XLSX, TXT (max 10 MB each)</div>
+                        </div>
+                        <ul id="issueUploadFileList" class="list-unstyled small mt-2 mb-0"></ul>
                     </div>
 
                     <div class="form-field">
@@ -156,4 +168,48 @@
     <script src="~/js/mentions-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/issue-create-hierarchy.js" asp-append-version="true"></script>
     <script src="~/js/date-input-calendar-only.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            var dropzone = document.getElementById('issueUploadDropzone');
+            var input = document.getElementById('AttachmentFiles');
+            var list = document.getElementById('issueUploadFileList');
+            if (!dropzone || !input || !list) return;
+
+            function renderList() {
+                list.innerHTML = '';
+                var files = input.files ? Array.prototype.slice.call(input.files) : [];
+                if (!files.length) return;
+                files.forEach(function (f) {
+                    var li = document.createElement('li');
+                    li.className = 'py-1 border-bottom';
+                    li.textContent = f.name + ' (' + (f.size / 1024).toFixed(1) + ' KB)';
+                    list.appendChild(li);
+                });
+            }
+
+            dropzone.addEventListener('click', function () { input.click(); });
+            input.addEventListener('change', renderList);
+
+            ['dragenter', 'dragover'].forEach(function (ev) {
+                dropzone.addEventListener(ev, function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dropzone.classList.add('is-drag-over');
+                });
+            });
+            ['dragleave', 'drop'].forEach(function (ev) {
+                dropzone.addEventListener(ev, function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dropzone.classList.remove('is-drag-over');
+                });
+            });
+
+            dropzone.addEventListener('drop', function (e) {
+                if (!e.dataTransfer || !e.dataTransfer.files) return;
+                input.files = e.dataTransfer.files;
+                renderList();
+            });
+        })();
+    </script>
 }

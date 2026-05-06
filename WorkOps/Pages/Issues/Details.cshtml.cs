@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.IO;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using WorkOps.Models;
@@ -25,6 +26,9 @@ public class DetailsModel : PageModel
 
     [BindProperty]
     public IssueEditInput Edit { get; set; } = new();
+
+    [BindProperty]
+    public IFormFile? AttachmentFile { get; set; }
 
     public IReadOnlyList<string> Statuses { get; private set; } = IssueStatusExtensions.AllTokens;
 
@@ -193,6 +197,79 @@ public class DetailsModel : PageModel
         }
 
         return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostUploadAttachmentAsync(int id)
+    {
+        if (!User.CanEditWorkItems())
+        {
+            return Forbid();
+        }
+
+        if (AttachmentFile is null || AttachmentFile.Length == 0)
+        {
+            TempData.SetError("Select a file to upload.");
+            return RedirectToPage(new { id });
+        }
+
+        if (AttachmentFile.Length > MaxAttachmentBytes)
+        {
+            TempData.SetError("File is too large. Maximum allowed size is 10 MB.");
+            return RedirectToPage(new { id });
+        }
+
+        var safeFileName = Path.GetFileName(AttachmentFile.FileName ?? string.Empty);
+        var ext = Path.GetExtension(safeFileName).ToLowerInvariant();
+        if (!AllowedAttachmentExtensions.Contains(ext))
+        {
+            TempData.SetError("Unsupported file type. Allowed: images, PDF, DOC, DOCX, XLS, XLSX, TXT.");
+            return RedirectToPage(new { id });
+        }
+
+        byte[] content;
+        await using (var ms = new MemoryStream())
+        {
+            await AttachmentFile.CopyToAsync(ms);
+            content = ms.ToArray();
+        }
+
+        var contentType = string.IsNullOrWhiteSpace(AttachmentFile.ContentType)
+            ? "application/octet-stream"
+            : AttachmentFile.ContentType;
+
+        try
+        {
+            await _repository.AddIssueAttachmentAsync(id, safeFileName, contentType, content);
+            TempData.SetSuccess("Attachment uploaded.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            TempData.SetError(ex.Message);
+        }
+
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnGetAttachmentAsync(int id, int attachmentId)
+    {
+        if (attachmentId <= 0)
+        {
+            return NotFound();
+        }
+
+        var issue = await _repository.GetIssueAsync(id);
+        if (issue is null)
+        {
+            return NotFound();
+        }
+
+        var file = await _repository.GetIssueAttachmentAsync(attachmentId);
+        if (file is null || file.IssueId != id)
+        {
+            return NotFound();
+        }
+
+        return File(file.Content, file.ContentType, file.FileName);
     }
 
     public string FormatStatus(string status) =>
@@ -417,4 +494,11 @@ public class DetailsModel : PageModel
 
         return warnings;
     }
+
+    private const long MaxAttachmentBytes = 10L * 1024 * 1024;
+    private static readonly HashSet<string> AllowedAttachmentExtensions =
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt"
+    ];
 }

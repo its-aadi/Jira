@@ -372,19 +372,70 @@ button.navbar-left-item.sidebar-open-toggle {
 }
 
 .project-nav a {
+  display: block;
   color: var(--text-darkest);
   padding: 9px 12px;
   border-radius: 3px;
   font-size: 15px;
 }
 
-.project-nav a:hover {
+.project-nav .project-nav-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-darkest);
+  padding: 9px 12px;
+  border-radius: 3px;
+  font-size: 15px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.project-nav a:hover,
+.project-nav .project-nav-toggle:hover {
   background: var(--bg-light);
 }
 
-.project-nav a.active {
+.project-nav a.active,
+.project-nav .project-nav-toggle.active {
   background: var(--bg-light);
   color: var(--text-link);
+}
+
+.project-nav-group {
+  margin: 6px 0 4px;
+}
+
+.project-nav-toggle-caret {
+  transition: transform .15s ease;
+}
+
+.project-nav-toggle[aria-expanded="false"] .project-nav-toggle-caret {
+  transform: rotate(-90deg);
+}
+
+.project-nav-children {
+  display: none;
+}
+
+.project-nav-children.is-open {
+  display: block;
+}
+
+.project-nav-children {
+  margin: 2px 0 4px;
+}
+
+.project-nav a.project-nav-child {
+  display: block;
+  padding: 9px 12px 9px 28px;
+  font-size: 15px;
+  color: var(--text-darkest);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .content-shell {
@@ -1523,6 +1574,43 @@ button.navbar-left-item.sidebar-open-toggle {
 
 .create-form-card #projectRightsMenu .project-right-text {
   line-height: 1.35;
+}
+
+.WorkOps-upload-dropzone {
+  border: 1px dashed var(--border-light);
+  border-radius: 8px;
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+  background: #fafbfc;
+}
+
+.WorkOps-upload-dropzone:hover,
+.WorkOps-upload-dropzone.is-drag-over {
+  border-color: var(--border-input-focus);
+  background: #f2f8ff;
+}
+
+.WorkOps-upload-dropzone-icon {
+  font-size: 20px;
+  margin-bottom: 4px;
+}
+
+.WorkOps-upload-dropzone-title {
+  font-weight: 600;
+  color: var(--text-darkest);
+}
+
+.WorkOps-upload-dropzone .page-muted {
+  margin-top: 0;
+  max-width: none;
+  text-align: center;
 }
 
 .text-danger,

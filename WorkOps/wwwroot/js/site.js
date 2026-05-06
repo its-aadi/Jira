@@ -55,7 +55,7 @@
     const format = (url.searchParams.get("format") || "").toLowerCase();
     const pathname = url.pathname.toLowerCase();
 
-    if (handler === "export") {
+    if (handler === "export" || handler === "attachment") {
       return true;
     }
 

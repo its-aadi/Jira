@@ -29,6 +29,7 @@ IF OBJECT_ID(N'dbo.TR_Projects_Audit', N'TR') IS NOT NULL DROP TRIGGER dbo.TR_Pr
 IF OBJECT_ID(N'dbo.TR_Issues_Audit', N'TR') IS NOT NULL DROP TRIGGER dbo.TR_Issues_Audit;
 IF OBJECT_ID(N'dbo.TR_Comments_Audit', N'TR') IS NOT NULL DROP TRIGGER dbo.TR_Comments_Audit;
 IF OBJECT_ID(N'dbo.AuditEvents', N'U') IS NOT NULL DROP TABLE dbo.AuditEvents;
+IF OBJECT_ID(N'dbo.IssueAttachments', N'U') IS NOT NULL DROP TABLE dbo.IssueAttachments;
 IF OBJECT_ID(N'dbo.Comments', N'U') IS NOT NULL DROP TABLE dbo.Comments;
 IF OBJECT_ID(N'dbo.IssueParentLinks', N'U') IS NOT NULL DROP TABLE dbo.IssueParentLinks;
 IF OBJECT_ID(N'dbo.UserSessions', N'U') IS NOT NULL DROP TABLE dbo.UserSessions;
@@ -193,6 +194,27 @@ CREATE TABLE dbo.Comments
     CONSTRAINT FK_Comments_Users_AuthorUserId FOREIGN KEY (AuthorUserId) REFERENCES dbo.Users(Id),
     CONSTRAINT FK_Comments_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES dbo.Users (Id),
     CONSTRAINT FK_Comments_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES dbo.Users (Id)
+);
+GO
+
+CREATE TABLE dbo.IssueAttachments
+(
+    Id               INT IDENTITY(1,1) NOT NULL,
+    IssueId          INT               NOT NULL,
+    FileName         NVARCHAR(260)     NOT NULL,
+    ContentType      NVARCHAR(120)     NOT NULL,
+    FileSizeBytes    BIGINT            NOT NULL,
+    Content          VARBINARY(MAX)    NOT NULL,
+    UploadedByUserId INT               NOT NULL,
+    CreatedUtc       DATETIME2(3)      NOT NULL CONSTRAINT DF_IssueAttachments_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+    UpdatedUtc       DATETIME2(3)      NOT NULL CONSTRAINT DF_IssueAttachments_UpdatedUtc DEFAULT (SYSUTCDATETIME()),
+    CreatedBy        INT               NULL,
+    UpdatedBy        INT               NULL,
+    CONSTRAINT PK_IssueAttachments PRIMARY KEY CLUSTERED (Id),
+    CONSTRAINT FK_IssueAttachments_Issues_IssueId FOREIGN KEY (IssueId) REFERENCES dbo.Issues(Id) ON DELETE CASCADE,
+    CONSTRAINT FK_IssueAttachments_Users_UploadedByUserId FOREIGN KEY (UploadedByUserId) REFERENCES dbo.Users(Id),
+    CONSTRAINT FK_IssueAttachments_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES dbo.Users (Id),
+    CONSTRAINT FK_IssueAttachments_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES dbo.Users (Id)
 );
 GO
 
@@ -521,6 +543,7 @@ CREATE INDEX IX_Issues_ProjectId_Status_UpdatedUtc ON dbo.Issues(ProjectId, [Sta
 CREATE INDEX IX_Issues_AssigneeUserId_UpdatedUtc ON dbo.Issues(AssigneeUserId, UpdatedUtc DESC);
 CREATE INDEX IX_Issues_ReporterUserId ON dbo.Issues(ReporterUserId);
 CREATE INDEX IX_Comments_IssueId_CreatedUtc ON dbo.Comments(IssueId, CreatedUtc DESC);
+CREATE INDEX IX_IssueAttachments_IssueId_CreatedUtc ON dbo.IssueAttachments(IssueId, CreatedUtc DESC);
 CREATE INDEX IX_AuditEvents_Entity ON dbo.AuditEvents(EntityType, EntityId, CreatedUtc DESC);
 CREATE INDEX IX_AuditEvents_ActorUserId_CreatedUtc ON dbo.AuditEvents(ActorUserId, CreatedUtc DESC);
 CREATE INDEX IX_AuditEvents_CorrelationId ON dbo.AuditEvents(CorrelationId) WHERE CorrelationId IS NOT NULL;
@@ -532,7 +555,7 @@ GO
 INSERT INTO dbo.Roles ([Code], [Name], [Description], IsSystemRole)
 VALUES
     (N'Admin', N'Admin', N'User and access management; read-only on projects and work items.', 1),
-    (N'ProjectAdmin', N'Manager / Project Admin', N'Manages teams and projects; can onboard users.', 1),
+    (N'ProjectAdmin', N'Manager / Project Admin', N'Manages projects and work items, but not user administration.', 1),
     (N'Contributor', N'Editor / Contributor', N'Can create and update work items.', 1),
     (N'ReadOnly', N'Viewer / ReadOnly', N'Can view data but cannot modify business data.', 1);
 GO
@@ -548,7 +571,7 @@ GO
 INSERT INTO dbo.RolePermissions (RoleCode, PermissionCode)
 VALUES
     (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
-    (N'ProjectAdmin', N'Users.Manage'), (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
+    (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
     (N'Contributor', N'WorkItems.Edit');
 GO
 

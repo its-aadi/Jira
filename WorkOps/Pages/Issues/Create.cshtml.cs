@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using WorkOps.Models;
@@ -22,6 +23,9 @@ public class CreateModel : PageModel
 
     [BindProperty]
     public IssueCreateInput Input { get; set; } = new();
+
+    [BindProperty]
+    public List<IFormFile> AttachmentFiles { get; set; } = [];
 
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
@@ -156,6 +160,37 @@ public class CreateModel : PageModel
         try
         {
             issueId = await _repository.CreateIssueAsync(Input);
+
+            if (AttachmentFiles.Count > 0)
+            {
+                foreach (var file in AttachmentFiles)
+                {
+                    if (file is null || file.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var safeFileName = Path.GetFileName(file.FileName ?? string.Empty);
+                    var ext = Path.GetExtension(safeFileName).ToLowerInvariant();
+                    if (!AllowedAttachmentExtensions.Contains(ext))
+                    {
+                        continue;
+                    }
+
+                    if (file.Length > MaxAttachmentBytes)
+                    {
+                        continue;
+                    }
+
+                    await using var ms = new MemoryStream();
+                    await file.CopyToAsync(ms);
+                    var contentType = string.IsNullOrWhiteSpace(file.ContentType)
+                        ? "application/octet-stream"
+                        : file.ContentType;
+                    await _repository.AddIssueAttachmentAsync(issueId, safeFileName, contentType, ms.ToArray());
+                }
+            }
+
             TempData.SetSuccess("Work item created successfully.");
         }
         catch (InvalidOperationException ex)
@@ -376,4 +411,11 @@ public class CreateModel : PageModel
             ? null
             : string.Join(",", ids.OrderBy(id => id));
     }
+
+    private const long MaxAttachmentBytes = 10L * 1024 * 1024;
+    private static readonly HashSet<string> AllowedAttachmentExtensions =
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+        ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt"
+    ];
 }

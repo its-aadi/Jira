@@ -66,20 +66,6 @@
         }
     </div>
 
-    <div class="dashboard-section-title-row d-flex flex-wrap align-items-baseline justify-content-between gap-2">
-        <div class="section-title dashboard-section-title mb-0">Projects</div>
-        <a class="small" asp-page="/Projects/Index">All projects (list view)</a>
-    </div>
-    <ul class="dashboard-project-list">
-        @foreach (var p in Model.Workspace.Projects)
-        {
-            <li>
-                <a asp-page="/Projects/Details" asp-route-id="@p.Id">@p.Key — @p.Name</a>
-                <span class="dashboard-project-counts">Open @p.OpenIssueCount · Done @p.DoneIssueCount</span>
-            </li>
-        }
-    </ul>
-
     <div class="section-title dashboard-section-title">Issues by status</div>
     <div class="board-columns dashboard-board-columns">
         @foreach (var column in Model.Workspace.Columns)
