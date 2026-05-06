@@ -577,57 +577,9 @@ GO
 
 INSERT INTO dbo.Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
 VALUES
-    (N'Ava', N'Patel', N'ava.patel@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Admin', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Noah', N'Kim', N'noah.kim@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'ProjectAdmin', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Maya', N'Chen', N'maya.chen@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Contributor', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Liam', N'Scott', N'liam.scott@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Contributor', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Sara', N'Ali', N'sara.ali@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'ReadOnly', SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'Emma', N'Reed', N'emma.reed@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Contributor', SYSUTCDATETIME(), SYSUTCDATETIME());
+    (N'Ava', N'Patel', N'ava.patel@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Admin', SYSUTCDATETIME(), SYSUTCDATETIME());
 GO
 
 UPDATE u SET u.CreatedBy = u.Id, u.UpdatedBy = u.Id FROM dbo.Users u;
-GO
-
-INSERT INTO dbo.Projects ([Key], [Name], [Description], LeadUserId, DeliveryModel, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
-VALUES
-    (N'PLAT', N'Platform Reliability', N'Shared services, API infrastructure, and release readiness for the platform team.',
-        N'Kanban',
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
-        SYSUTCDATETIME(), SYSUTCDATETIME()),
-    (N'GROW', N'Growth Campaign Engine', N'Experiment delivery, onboarding funnel optimization, and campaign tooling for acquisition squads.',
-        N'Scrum',
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'noah.kim@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'noah.kim@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'noah.kim@seed.local'),
-        SYSUTCDATETIME(), SYSUTCDATETIME());
-GO
-
-INSERT INTO dbo.Issues (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, [Status], AssigneeUserId, ReporterUserId, StoryPoints, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-VALUES
-    (1, N'PLAT-1', N'Stabilize release deployment pipeline', N'Intermittent failures are blocking release candidates.',
-        N'Investigate failing deployment jobs, add retry logic, and improve rollback visibility for release managers.',
-        N'Bug', N'High', N'InProgress',
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'maya.chen@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'), 8, SYSUTCDATETIME(), SYSUTCDATETIME(),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local')),
-    (1, N'PLAT-2', N'Create production incident drill checklist', N'Team needs a reusable runbook for on-call drills.',
-        N'Draft a checklist covering alert triage, escalation handoff, and postmortem capture for practice incidents.',
-        N'Task', N'Medium', N'Backlog',
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'liam.scott@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'), 3, SYSUTCDATETIME(), SYSUTCDATETIME(),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'));
-GO
-
-INSERT INTO dbo.Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-VALUES
-    (1, (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
-        N'Release engineering confirmed the failure pattern appears only on parallel deploy steps.',
-        SYSUTCDATETIME(), SYSUTCDATETIME(),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'),
-        (SELECT TOP 1 Id FROM dbo.Users WHERE Email = N'ava.patel@seed.local'));
 GO
 

@@ -4,18 +4,70 @@
     ViewData["Title"] = "Your profile";
 }
 
-<div class="profile-page p-3 p-md-4" style="max-width: 720px;">
+<div class="profile-page p-3 p-md-4" style="max-width: 860px;">
     <h1 class="h4 mb-1">Your profile</h1>
-    <p class="text-body-secondary small mb-4">Account details from your sign-in session.</p>
+    <p class="text-body-secondary small mb-4">Review your account identity, current session, and effective permissions.</p>
 
-    <div class="card border-0 shadow-sm">
-        <div class="card-body">
-            <dl class="row mb-0 small">
-                <dt class="col-sm-3 text-body-secondary">Email</dt>
-                <dd class="col-sm-9">@Model.Email</dd>
-                <dt class="col-sm-3 text-body-secondary">User id</dt>
-                <dd class="col-sm-9 font-monospace">@Model.UserId</dd>
-            </dl>
+    <div class="row g-3">
+        <div class="col-12 col-lg-7">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body">
+                    <h2 class="h6 mb-3">Identity</h2>
+                    <dl class="row mb-0 small">
+                        <dt class="col-sm-4 text-body-secondary">Email</dt>
+                        <dd class="col-sm-8">@(Model.Email ?? "—")</dd>
+
+                        <dt class="col-sm-4 text-body-secondary">User id</dt>
+                        <dd class="col-sm-8 font-monospace">@(Model.UserId ?? "—")</dd>
+
+                        <dt class="col-sm-4 text-body-secondary">Role</dt>
+                        <dd class="col-sm-8"><span class="badge text-bg-primary-subtle text-primary-emphasis">@Model.Role</span></dd>
+
+                        <dt class="col-sm-4 text-body-secondary">Session id</dt>
+                        <dd class="col-sm-8 font-monospace small text-break">@(Model.SessionId ?? "—")</dd>
+                    </dl>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-lg-5">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body">
+                    <h2 class="h6 mb-3">Quick actions</h2>
+                    <div class="d-grid gap-2">
+                        <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Open workspace</a>
+                        <a class="WorkOps-button WorkOps-button-secondary" asp-page="/PrivacyPolicies">Privacy policies</a>
+                        <a class="WorkOps-button WorkOps-button-primary" href="/logout">Sign out</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body">
+                    <h2 class="h6 mb-3">Effective permissions</h2>
+                    @if (Model.PermissionViews.Count == 0)
+                    {
+                        <p class="small text-body-secondary mb-0">No explicit permission claims found in this session token.</p>
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-column gap-2">
+                            @foreach (var p in Model.PermissionViews)
+                            {
+                                <div class="border rounded p-2">
+                                    <div class="d-flex justify-content-between gap-2 align-items-baseline">
+                                        <strong>@p.Title</strong>
+                                        <span class="badge rounded-pill text-bg-light border">@p.Code</span>
+                                    </div>
+                                    <div class="small text-body-secondary mt-1">@p.Description</div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
         </div>
     </div>
 </div>

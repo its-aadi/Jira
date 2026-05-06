@@ -3409,104 +3409,40 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
     private async Task SeedAsync(SqlConnection connection)
     {
-        const string countSql = "SELECT COUNT(*) FROM Projects;";
-        await using var countCommand = new SqlCommand(countSql, connection);
+        const string adminExistsSql = "SELECT COUNT(*) FROM Users WHERE Email = @Email;";
+        await using var countCommand = new SqlCommand(adminExistsSql, connection);
+        countCommand.Parameters.AddWithValue("@Email", "admin@contecglobal.com");
         if (Convert.ToInt32(await countCommand.ExecuteScalarAsync()) > 0)
         {
             return;
         }
 
-        _logger.LogInformation("Seeding WorkOps sample data.");
+        _logger.LogInformation("Seeding WorkOps baseline admin user.");
         var hash = BCrypt.Net.BCrypt.HashPassword("Test@123");
-
-        var users = new (string First, string Last, string Email, string Role)[]
-        {
-            ("Ava", "Patel", "ava.patel@seed.local", UserRoles.Admin),
-            ("Noah", "Kim", "noah.kim@seed.local", UserRoles.ProjectAdmin),
-            ("Maya", "Chen", "maya.chen@seed.local", UserRoles.Contributor),
-            ("Liam", "Scott", "liam.scott@seed.local", UserRoles.Contributor),
-            ("Sara", "Ali", "sara.ali@seed.local", UserRoles.ReadOnly),
-            ("Emma", "Reed", "emma.reed@seed.local", UserRoles.Contributor),
-            ("Ibrahim", "Khan", "ibrahim.khan@seed.local", UserRoles.ReadOnly),
-            ("Jules", "Martin", "jules.martin@seed.local", UserRoles.Contributor)
-        };
 
         const string userSql = """
             INSERT INTO Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
             VALUES (@FirstName, @LastName, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL);
             """;
-
-        foreach (var user in users)
+        await using (var command = new SqlCommand(userSql, connection))
         {
-            await using var command = new SqlCommand(userSql, connection);
-            command.Parameters.AddWithValue("@FirstName", user.First);
-            command.Parameters.AddWithValue("@LastName", user.Last);
-            command.Parameters.AddWithValue("@Email", user.Email);
+            command.Parameters.AddWithValue("@FirstName", "Admin");
+            command.Parameters.AddWithValue("@LastName", "Admin");
+            command.Parameters.AddWithValue("@Email", "admin@contecglobal.com");
             command.Parameters.AddWithValue("@PasswordHash", hash);
-            command.Parameters.AddWithValue("@Role", user.Role);
+            command.Parameters.AddWithValue("@Role", UserRoles.Admin);
             await command.ExecuteNonQueryAsync();
         }
 
-        const string selfAuditUsers = "UPDATE u SET u.CreatedBy = u.Id FROM Users u WHERE u.Email LIKE N'%@seed.local' AND u.CreatedBy IS NULL;";
-        await using (var selfCmd = new SqlCommand(selfAuditUsers, connection))
-        {
-            await selfCmd.ExecuteNonQueryAsync();
-        }
-
-        const string dataSql = """
-            INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
-            VALUES
-              ('PLAT', 'Platform Reliability', 'Shared services, API infrastructure, and release readiness for the platform team.',
-                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-                (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-                NULL,
-                SYSUTCDATETIME(), NULL),
-              ('GROW', 'Growth Campaign Engine', 'Experiment delivery, onboarding funnel optimization, and campaign tooling for acquisition squads.',
-                (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
-                (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
-                NULL,
-                SYSUTCDATETIME(), NULL);
-
-            INSERT INTO Issues (ProjectId, IssueKey, Title, Summary, [Description], IssueType, Priority, Status, AssigneeUserId, ReporterUserId, StoryPoints, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES
-              (1, 'PLAT-1', 'Stabilize release deployment pipeline', 'Intermittent failures are blocking release candidates.',
-               'Investigate failing deployment jobs, add retry logic, and improve rollback visibility for release managers.',
-               'Bug', 'High', 'InProgress',
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 8, SYSUTCDATETIME(), NULL,
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-               NULL),
-              (1, 'PLAT-2', 'Create production incident drill checklist', 'Team needs a reusable runbook for on-call drills.',
-               'Draft a checklist covering alert triage, escalation handoff, and postmortem capture for practice incidents.',
-               'Task', 'Medium', 'Backlog',
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'liam.scott@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'), 3, SYSUTCDATETIME(), NULL,
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-               NULL),
-              (2, 'GROW-1', 'Design experiment brief for onboarding flow', 'Define the success metrics and rollout sequence.',
-               'Capture hypothesis, segments, KPI targets, and owner responsibilities before implementation begins.',
-               'Epic', 'Low', 'Done',
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'emma.reed@seed.local'),
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'), 2, SYSUTCDATETIME(), NULL,
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'noah.kim@seed.local'),
-               NULL);
-
-            INSERT INTO Comments (IssueId, AuthorUserId, Body, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES
-              (1, (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-               'Release engineering confirmed the failure pattern appears only on parallel deploy steps.',
-               SYSUTCDATETIME(), NULL,
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'ava.patel@seed.local'),
-               NULL),
-              (1, (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
-               'Retry guardrails are in progress. I am validating the rollback path next.',
-               SYSUTCDATETIME(), NULL,
-               (SELECT TOP 1 Id FROM Users WHERE Email = 'maya.chen@seed.local'),
-               NULL);
+        const string selfAuditUsers = """
+            UPDATE u
+            SET u.CreatedBy = u.Id, u.UpdatedBy = u.Id
+            FROM Users u
+            WHERE u.Email = @Email AND u.CreatedBy IS NULL;
             """;
-
-        await using var dataCommand = new SqlCommand(dataSql, connection);
-        await dataCommand.ExecuteNonQueryAsync();
+        await using var selfCmd = new SqlCommand(selfAuditUsers, connection);
+        selfCmd.Parameters.AddWithValue("@Email", "admin@contecglobal.com");
+        await selfCmd.ExecuteNonQueryAsync();
     }
 
     private async Task<string?> VerifyParentIssueTypeAsync(
