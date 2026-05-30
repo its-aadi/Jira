@@ -17,6 +17,9 @@ public interface IWorkOpsRepository
     Task CreateUserAsync(UserCreateInput input);
     Task<int> CreateUserWithProjectRightsAsync(UserOnboardingInput input);
     Task<bool> ValidateUserCredentialsAsync(string email, string password);
+
+    Task ChangeUserPasswordAsync(int userId, string currentPassword, string newPassword);
+
     /// <summary>Returns the user id for a matching email, or null if not found.</summary>
     Task<int?> GetUserIdByEmailAsync(string email);
     Task<string?> GetUserRoleByEmailAsync(string email);
@@ -32,6 +35,15 @@ public interface IWorkOpsRepository
     Task<UserForAdminEdit?> GetUserForAdminEditAsync(int userId);
 
     Task UpdateUserAdminAsync(int userId, UserAdminEditInput input);
+
+    Task<ProjectAccessPageData> GetProjectAccessPageDataAsync(int projectId);
+
+    Task<IReadOnlyList<int>> GetProjectTeamUserIdsAsync(int projectId);
+
+    /// <summary>Assignable members only (excludes project lead and admins).</summary>
+    Task<IReadOnlyList<int>> GetProjectAssignableTeamUserIdsAsync(int projectId);
+
+    Task UpdateProjectTeamAccessAsync(int projectId, IReadOnlyList<int> userIds);
 
     /// <summary>Display name as stored (FirstName + space + LastName), or null if not found / inactive.</summary>
     Task<string?> GetUserDisplayNameByEmailAsync(string email);

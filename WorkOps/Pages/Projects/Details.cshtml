@@ -29,7 +29,7 @@ else
                 <h1>@Model.Project.Name</h1>
                 <p class="page-muted">@Model.Project.Description</p>
             </div>
-            <div class="page-actions">
+            <div class="page-actions d-flex gap-2 flex-wrap">
                 @if (canEditWorkItems)
                 {
                     <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>

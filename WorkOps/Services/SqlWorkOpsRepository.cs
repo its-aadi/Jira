@@ -322,7 +322,55 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@LeadUserId", leadUserId);
         command.Parameters.AddWithValue("@DeliveryModel", NormalizeDeliveryModel(input.DeliveryModel));
         command.Parameters.AddWithValue("@CreatedBy", by);
-        return Convert.ToInt32(await command.ExecuteScalarAsync());
+        var projectId = Convert.ToInt32(await command.ExecuteScalarAsync());
+
+        await GrantDefaultProjectAccessOnCreateAsync(
+            connection,
+            null,
+            projectId,
+            leadUserId,
+            GetActorUserId(),
+            by);
+
+        return projectId;
+    }
+
+    private static async Task GrantDefaultProjectAccessOnCreateAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        int projectId,
+        int leadUserId,
+        int? creatorUserId,
+        object createdBy)
+    {
+        const string rightsSql = """
+            INSERT INTO UserProjectRights (UserId, ProjectId, CreatedUtc, CreatedBy)
+            SELECT DISTINCT u.Id, @ProjectId, SYSUTCDATETIME(), @CreatedBy
+            FROM Users u
+            WHERE u.IsActive = 1
+              AND (
+                  u.Id = @LeadUserId
+                  OR (@CreatorUserId IS NOT NULL AND u.Id = @CreatorUserId)
+                  OR u.[Role] = @AdminRole
+              )
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM UserProjectRights upr
+                  WHERE upr.UserId = u.Id
+                    AND upr.ProjectId = @ProjectId
+              );
+            """;
+
+        await using var rightsCmd = transaction is null
+            ? new SqlCommand(rightsSql, connection)
+            : new SqlCommand(rightsSql, connection, transaction);
+        rightsCmd.Parameters.AddWithValue("@ProjectId", projectId);
+        rightsCmd.Parameters.AddWithValue("@LeadUserId", leadUserId);
+        rightsCmd.Parameters.Add("@CreatorUserId", SqlDbType.Int).Value =
+            creatorUserId is int id && id > 0 ? id : DBNull.Value;
+        rightsCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+        rightsCmd.Parameters.AddWithValue("@CreatedBy", createdBy);
+        await rightsCmd.ExecuteNonQueryAsync();
     }
 
     public async Task<ProjectForEdit?> GetProjectForEditAsync(int projectId)
@@ -603,6 +651,66 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return !string.IsNullOrWhiteSpace(hash) && BCrypt.Net.BCrypt.Verify(password, hash);
     }
 
+    public async Task ChangeUserPasswordAsync(int userId, string currentPassword, string newPassword)
+    {
+        if (userId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(userId));
+        }
+
+        if (string.IsNullOrWhiteSpace(currentPassword))
+        {
+            throw new InvalidOperationException("Current password is required.");
+        }
+
+        var newPasswordTrimmed = newPassword?.Trim();
+        if (string.IsNullOrEmpty(newPasswordTrimmed) || newPasswordTrimmed.Length < 8)
+        {
+            throw new InvalidOperationException("New password must be at least 8 characters.");
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+
+        const string selectSql = "SELECT PasswordHash FROM Users WHERE Id = @UserId AND IsActive = 1;";
+        await using var selectCmd = new SqlCommand(selectSql, connection);
+        selectCmd.Parameters.AddWithValue("@UserId", userId);
+        var hash = (string?)await selectCmd.ExecuteScalarAsync();
+        if (string.IsNullOrWhiteSpace(hash))
+        {
+            throw new InvalidOperationException("User was not found or is inactive.");
+        }
+
+        if (!BCrypt.Net.BCrypt.Verify(currentPassword, hash))
+        {
+            throw new InvalidOperationException("Current password is incorrect.");
+        }
+
+        if (BCrypt.Net.BCrypt.Verify(newPasswordTrimmed, hash))
+        {
+            throw new InvalidOperationException("New password must be different from your current password.");
+        }
+
+        const string updateSql = """
+            UPDATE Users
+            SET PasswordHash = @PasswordHash,
+                UpdatedUtc = SYSUTCDATETIME(),
+                UpdatedBy = @UpdatedBy
+            WHERE Id = @UserId;
+            """;
+
+        var actorId = (object?)GetActorUserId() ?? userId;
+        await using var updateCmd = new SqlCommand(updateSql, connection);
+        updateCmd.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(newPasswordTrimmed));
+        updateCmd.Parameters.AddWithValue("@UpdatedBy", actorId);
+        updateCmd.Parameters.AddWithValue("@UserId", userId);
+        if (await updateCmd.ExecuteNonQueryAsync() != 1)
+        {
+            throw new InvalidOperationException("Password could not be updated.");
+        }
+    }
+
     public async Task<int?> GetUserIdByEmailAsync(string email)
     {
         await using var connection = new SqlConnection(_connectionString);
@@ -782,21 +890,6 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         var isActive = !ur.IsDBNull(5) && ur.GetBoolean(5);
         await ur.CloseAsync();
 
-        const string rightsSql = """
-            SELECT ProjectId
-            FROM UserProjectRights
-            WHERE UserId = @UserId
-            ORDER BY ProjectId;
-            """;
-        var projectIds = new List<int>();
-        await using var rightsCmd = new SqlCommand(rightsSql, connection);
-        rightsCmd.Parameters.AddWithValue("@UserId", userId);
-        await using var pr = await rightsCmd.ExecuteReaderAsync();
-        while (await pr.ReadAsync())
-        {
-            projectIds.Add(pr.GetInt32(0));
-        }
-
         return new UserForAdminEdit
         {
             Id = id,
@@ -804,8 +897,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             LastName = lastName,
             Email = emailVal,
             Role = role,
-            IsActive = isActive,
-            ProjectIds = projectIds
+            IsActive = isActive
         };
     }
 
@@ -899,30 +991,242 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             }
         }
 
-        const string deleteRightsSql = "DELETE FROM UserProjectRights WHERE UserId = @UserId;";
-        await using (var del = new SqlCommand(deleteRightsSql, connection, (SqlTransaction)tx))
+        await tx.CommitAsync();
+    }
+
+    public async Task<ProjectAccessPageData> GetProjectAccessPageDataAsync(int projectId)
+    {
+        if (projectId <= 0)
         {
-            del.Parameters.AddWithValue("@UserId", userId);
-            await del.ExecuteNonQueryAsync();
+            throw new ArgumentOutOfRangeException(nameof(projectId));
         }
 
-        if (input.ProjectIds.Count > 0)
+        var manageableProjects = await GetProjectLookupAsync();
+        if (!manageableProjects.Any(p => p.Id == projectId))
         {
-            const string insertProjectRightsSql = """
+            throw new InvalidOperationException("You cannot manage access for this project.");
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string usersSql = """
+            SELECT
+                u.Id,
+                LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))) AS FullName,
+                u.Email
+            FROM Users u
+            INNER JOIN Projects p ON p.Id = @ProjectId
+            WHERE u.IsActive = 1
+              AND u.[Role] <> @AdminRole
+              AND u.Id <> p.LeadUserId
+            ORDER BY u.FirstName, u.LastName, u.Id;
+            """;
+
+        var users = new List<LookupItem>();
+        await using var usersCmd = new SqlCommand(usersSql, connection);
+        usersCmd.Parameters.AddWithValue("@ProjectId", projectId);
+        usersCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+        await using var reader = await usersCmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+            var email = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+            var label = string.IsNullOrWhiteSpace(email) ? name : $"{name} ({email})";
+            users.Add(new LookupItem
+            {
+                Id = reader.GetInt32(0),
+                Label = label.Trim()
+            });
+        }
+
+        return new ProjectAccessPageData
+        {
+            ManageableProjects = manageableProjects,
+            Users = users
+        };
+    }
+
+    public async Task<IReadOnlyList<int>> GetProjectAssignableTeamUserIdsAsync(int projectId)
+    {
+        var allTeamUserIds = await GetProjectTeamUserIdsAsync(projectId);
+        if (allTeamUserIds.Count == 0)
+        {
+            return allTeamUserIds;
+        }
+
+        var assignableIds = (await GetProjectAccessPageDataAsync(projectId))
+            .Users
+            .Select(u => u.Id)
+            .ToHashSet();
+
+        return allTeamUserIds.Where(assignableIds.Contains).ToList();
+    }
+
+    private static async Task<IReadOnlyList<int>> GetProjectProtectedUserIdsAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        int projectId)
+    {
+        const string sql = """
+            SELECT u.Id
+            FROM Users u
+            WHERE u.IsActive = 1
+              AND (
+                  u.[Role] = @AdminRole
+                  OR u.Id = (SELECT p.LeadUserId FROM Projects p WHERE p.Id = @ProjectId)
+              );
+            """;
+
+        await using var command = transaction is null
+            ? new SqlCommand(sql, connection)
+            : new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        command.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+
+        var protectedIds = new List<int>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            protectedIds.Add(reader.GetInt32(0));
+        }
+
+        return protectedIds;
+    }
+
+    public async Task<IReadOnlyList<int>> GetProjectTeamUserIdsAsync(int projectId)
+    {
+        if (projectId <= 0)
+        {
+            return Array.Empty<int>();
+        }
+
+        var manageableProjects = await GetProjectLookupAsync();
+        if (!manageableProjects.Any(p => p.Id == projectId))
+        {
+            throw new InvalidOperationException("You cannot manage access for this project.");
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT UserId
+            FROM UserProjectRights
+            WHERE ProjectId = @ProjectId
+            ORDER BY UserId;
+            """;
+
+        var userIds = new List<int>();
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            userIds.Add(reader.GetInt32(0));
+        }
+
+        return userIds;
+    }
+
+    public async Task UpdateProjectTeamAccessAsync(int projectId, IReadOnlyList<int> userIds)
+    {
+        if (projectId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(projectId));
+        }
+
+        var manageableProjects = await GetProjectLookupAsync();
+        if (!manageableProjects.Any(p => p.Id == projectId))
+        {
+            throw new InvalidOperationException("You cannot manage access for this project.");
+        }
+
+        var selectedUserIds = (userIds ?? Array.Empty<int>())
+            .Where(id => id > 0)
+            .Distinct()
+            .ToList();
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+        await using var tx = await connection.BeginTransactionAsync();
+
+        const string projectSql = "SELECT COUNT(*) FROM Projects WHERE Id = @ProjectId AND IsActive = 1;";
+        await using (var projectCmd = new SqlCommand(projectSql, connection, (SqlTransaction)tx))
+        {
+            projectCmd.Parameters.AddWithValue("@ProjectId", projectId);
+            if (Convert.ToInt32(await projectCmd.ExecuteScalarAsync()) != 1)
+            {
+                throw new InvalidOperationException("Project was not found or is inactive.");
+            }
+        }
+
+        var protectedUserIds = (await GetProjectProtectedUserIdsAsync(connection, (SqlTransaction)tx, projectId))
+            .ToHashSet();
+        var assignableSelection = selectedUserIds.Where(id => !protectedUserIds.Contains(id)).ToList();
+
+        if (assignableSelection.Count > 0)
+        {
+            var userParams = string.Join(",", assignableSelection.Select((_, i) => $"@User{i}"));
+            var validUsersSql = $"""
+                SELECT COUNT(*)
+                FROM Users
+                WHERE IsActive = 1
+                  AND [Role] <> @AdminRole
+                  AND Id <> (SELECT LeadUserId FROM Projects WHERE Id = @ProjectId)
+                  AND Id IN ({userParams});
+                """;
+            await using var validUsersCmd = new SqlCommand(validUsersSql, connection, (SqlTransaction)tx);
+            validUsersCmd.Parameters.AddWithValue("@ProjectId", projectId);
+            validUsersCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+            for (var i = 0; i < assignableSelection.Count; i++)
+            {
+                validUsersCmd.Parameters.AddWithValue($"@User{i}", assignableSelection[i]);
+            }
+
+            if (Convert.ToInt32(await validUsersCmd.ExecuteScalarAsync()) != assignableSelection.Count)
+            {
+                throw new InvalidOperationException("One or more selected users are invalid or cannot be assigned.");
+            }
+        }
+
+        var finalUserIds = assignableSelection
+            .Concat(protectedUserIds)
+            .Distinct()
+            .ToList();
+
+        const string deleteSql = "DELETE FROM UserProjectRights WHERE ProjectId = @ProjectId;";
+        await using (var deleteCmd = new SqlCommand(deleteSql, connection, (SqlTransaction)tx))
+        {
+            deleteCmd.Parameters.AddWithValue("@ProjectId", projectId);
+            await deleteCmd.ExecuteNonQueryAsync();
+        }
+
+        if (finalUserIds.Count > 0)
+        {
+            const string insertSql = """
                 INSERT INTO UserProjectRights (UserId, ProjectId, CreatedUtc, CreatedBy)
-                SELECT @UserId, p.Id, SYSUTCDATETIME(), @ActorUserId
-                FROM Projects p
-                WHERE p.Id = @ProjectId AND p.IsActive = 1
-                AND NOT EXISTS (SELECT 1 FROM UserProjectRights upr WHERE upr.UserId = @UserId AND upr.ProjectId = p.Id);
+                SELECT u.Id, @ProjectId, SYSUTCDATETIME(), @ActorUserId
+                FROM Users u
+                WHERE u.Id = @UserId
+                  AND u.IsActive = 1
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM UserProjectRights upr
+                      WHERE upr.UserId = u.Id
+                        AND upr.ProjectId = @ProjectId
+                  );
                 """;
 
-            foreach (var projectId in input.ProjectIds.Distinct().Where(x => x > 0))
+            var actorId = (object?)GetActorUserId() ?? DBNull.Value;
+            foreach (var userId in finalUserIds)
             {
-                await using var rightsCmd = new SqlCommand(insertProjectRightsSql, connection, (SqlTransaction)tx);
-                rightsCmd.Parameters.AddWithValue("@UserId", userId);
-                rightsCmd.Parameters.AddWithValue("@ProjectId", projectId);
-                rightsCmd.Parameters.AddWithValue("@ActorUserId", actorId);
-                await rightsCmd.ExecuteNonQueryAsync();
+                await using var insertCmd = new SqlCommand(insertSql, connection, (SqlTransaction)tx);
+                insertCmd.Parameters.AddWithValue("@UserId", userId);
+                insertCmd.Parameters.AddWithValue("@ProjectId", projectId);
+                insertCmd.Parameters.AddWithValue("@ActorUserId", actorId);
+                await insertCmd.ExecuteNonQueryAsync();
             }
         }
 

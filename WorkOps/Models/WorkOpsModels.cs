@@ -384,7 +384,6 @@ public sealed class UserForAdminEdit
     public string Email { get; init; } = string.Empty;
     public string Role { get; init; } = UserRoles.DefaultRoleCode;
     public bool IsActive { get; init; }
-    public IReadOnlyList<int> ProjectIds { get; init; } = [];
 }
 
 public sealed class UserAdminEditInput
@@ -412,8 +411,42 @@ public sealed class UserAdminEditInput
     [StringLength(100)]
     [DataType(DataType.Password)]
     public string? NewPassword { get; set; }
+}
 
-    public List<int> ProjectIds { get; set; } = [];
+public sealed class ProjectAccessPageData
+{
+    public IReadOnlyList<LookupItem> ManageableProjects { get; init; } = [];
+    public IReadOnlyList<LookupItem> Users { get; init; } = [];
+}
+
+public sealed class ProjectTeamAccessInput
+{
+    [Required]
+    [Display(Name = "Project")]
+    public int ProjectId { get; set; }
+
+    [Display(Name = "People with access")]
+    public List<int> UserIds { get; set; } = [];
+}
+
+public sealed class ChangePasswordInput
+{
+    [Required]
+    [DataType(DataType.Password)]
+    [Display(Name = "Current password")]
+    public string CurrentPassword { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(100, MinimumLength = 8)]
+    [DataType(DataType.Password)]
+    [Display(Name = "New password")]
+    public string NewPassword { get; set; } = string.Empty;
+
+    [Required]
+    [Compare(nameof(NewPassword), ErrorMessage = "New password and confirmation do not match.")]
+    [DataType(DataType.Password)]
+    [Display(Name = "Confirm new password")]
+    public string ConfirmPassword { get; set; } = string.Empty;
 }
 
 public sealed class PagedUsersResult

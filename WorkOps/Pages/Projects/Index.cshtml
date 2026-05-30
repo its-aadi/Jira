@@ -21,7 +21,8 @@
         </div>
         @if (canManageProjects)
         {
-            <div class="board-header-actions">
+            <div class="board-header-actions d-flex gap-2 flex-wrap">
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Access">Project access</a>
                 <a class="WorkOps-button WorkOps-button-primary" asp-page="/Projects/Create">Create project</a>
             </div>
         }

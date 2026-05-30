@@ -929,6 +929,13 @@ button.navbar-left-item.sidebar-open-toggle {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 16px;
+}
+
+.page-title-row > div:first-child,
+.board-header > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .board-header h1,
@@ -954,19 +961,27 @@ button.navbar-left-item.sidebar-open-toggle {
 .page-actions {
   display: flex;
   gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
 }
 
 .WorkOps-button {
   border: 0;
   border-radius: 3px;
-  height: 32px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 6px 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 14.5px;
   font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+  text-decoration: none;
 }
 
 .WorkOps-button-primary {
@@ -1413,6 +1428,49 @@ button.navbar-left-item.sidebar-open-toggle {
   border: 1px solid var(--border-lightest);
   border-radius: 3px;
   padding: 0 12px;
+  background: #fff;
+  color: var(--text-darkest);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.create-form-card .WorkOps-multiselect-trigger {
+  width: 100%;
+  height: 40px;
+  border: 1px solid var(--border-lightest);
+  border-radius: 3px;
+  padding: 0 12px;
+  background: #fff;
+  color: var(--text-darkest);
+  font-size: 14px;
+  font-weight: 400;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.create-form-card .WorkOps-multiselect-trigger:hover,
+.create-form-card .WorkOps-multiselect-trigger:focus,
+.create-form-card .WorkOps-multiselect-trigger:focus-visible {
+  border-color: var(--border-input-focus, #388bff);
+  outline: none;
+}
+
+.create-form-card .WorkOps-multiselect-trigger-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.create-form-card .WorkOps-multiselect-trigger-caret {
+  color: var(--text-medium);
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 /* Native checkboxes must not use text-input sizing (see admin user edit "Account active"). */
@@ -1537,9 +1595,11 @@ button.navbar-left-item.sidebar-open-toggle {
   font-weight: 500;
 }
 
-/* Project rights multi-select dropdown */
+/* Project rights / people access multi-select dropdown */
 .create-form-card #projectRightsMenu .project-right-option,
-.create-form-card #projectRightsMenu .project-right-select-all {
+.create-form-card #projectRightsMenu .project-right-select-all,
+.create-form-card #userAccessMenu .project-right-option,
+.create-form-card #userAccessMenu .project-right-select-all {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -1552,7 +1612,9 @@ button.navbar-left-item.sidebar-open-toggle {
 }
 
 .create-form-card #projectRightsMenu .project-right-option label,
-.create-form-card #projectRightsMenu .project-right-select-all label {
+.create-form-card #projectRightsMenu .project-right-select-all label,
+.create-form-card #userAccessMenu .project-right-option label,
+.create-form-card #userAccessMenu .project-right-select-all label {
   display: inline;
   padding-bottom: 0;
   margin: 0;
@@ -1563,7 +1625,9 @@ button.navbar-left-item.sidebar-open-toggle {
 }
 
 .create-form-card #projectRightsMenu .project-right-checkbox,
-.create-form-card #projectRightsMenu #projectRightsSelectAll {
+.create-form-card #projectRightsMenu #projectRightsSelectAll,
+.create-form-card #userAccessMenu .project-right-checkbox,
+.create-form-card #userAccessMenu #userAccessSelectAll {
   width: 16px;
   min-width: 16px;
   height: 16px;
@@ -1572,7 +1636,8 @@ button.navbar-left-item.sidebar-open-toggle {
   flex: 0 0 auto;
 }
 
-.create-form-card #projectRightsMenu .project-right-text {
+.create-form-card #projectRightsMenu .project-right-text,
+.create-form-card #userAccessMenu .project-right-text {
   line-height: 1.35;
 }
 

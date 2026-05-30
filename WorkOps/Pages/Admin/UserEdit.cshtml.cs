@@ -23,12 +23,10 @@ public class UserEditModel : PageModel
     [BindProperty]
     public UserAdminEditInput Input { get; set; } = new();
 
-    public IReadOnlyList<LookupItem> Projects { get; private set; } = [];
     public IReadOnlyList<RoleListItem> Roles { get; private set; } = [];
 
     private async Task LoadLookupsAsync()
     {
-        Projects = await _repository.GetProjectLookupAsync();
         Roles = await _repository.GetSystemRolesAsync();
     }
 
@@ -50,8 +48,7 @@ public class UserEditModel : PageModel
             Email = user.Email,
             Role = user.Role,
             IsActive = user.IsActive,
-            NewPassword = null,
-            ProjectIds = user.ProjectIds.ToList()
+            NewPassword = null
         };
 
         return Page();

@@ -1,0 +1,220 @@
+@page "/Projects/Access"
+@model WorkOps.Pages.Projects.AccessModel
+@{
+    ViewData["Title"] = "Project access";
+    var hasProjects = Model.PageData.ManageableProjects.Count > 0;
+    var hasUsers = Model.PageData.Users.Count > 0;
+    var selectedProjectId = Model.ProjectId ?? 0;
+    var showPeopleSection = Model.HasSelectedProject;
+}
+
+<section class="create-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Project access</span>
+    </div>
+
+    <div class="create-layout">
+        <div class="create-form-card">
+            <h1>Project access</h1>
+            <p class="page-muted">Choose a project, then select who can work on it. The project lead and admins are not listed here but always keep access.</p>
+
+            @if (!hasProjects)
+            {
+                <p class="page-muted mt-4">You are not assigned to any projects yet, so project access cannot be managed.</p>
+            }
+            else
+            {
+                <form method="get" class="mt-4" id="projectSelectForm">
+                    <div class="form-field">
+                        <label for="ProjectId">Project</label>
+                        <select id="ProjectId" name="projectId" onchange="this.form.submit()">
+                            <option value="" selected="@(selectedProjectId == 0)">Select a project</option>
+                            @foreach (var project in Model.PageData.ManageableProjects.OrderBy(p => p.Label))
+                            {
+                                if (project.Id == selectedProjectId)
+                                {
+                                    <option value="@project.Id" selected="selected">@project.Label</option>
+                                }
+                                else
+                                {
+                                    <option value="@project.Id">@project.Label</option>
+                                }
+                            }
+                        </select>
+                    </div>
+                </form>
+
+                @if (!showPeopleSection)
+                {
+                    <p class="page-muted mt-4">Select a project to manage who can access it.</p>
+                }
+                else if (!hasUsers)
+                {
+                    <p class="page-muted mt-4">No additional people can be assigned for this project. The project lead and admins already have access.</p>
+                }
+                else
+                {
+                    <form method="post" class="mt-4" novalidate>
+                        <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+                        <input type="hidden" asp-for="Input.ProjectId" />
+
+                        <div class="form-field full">
+                            <label asp-for="Input.UserIds">People with access</label>
+                            <div class="position-relative" id="userAccessDropdown">
+                                <button type="button"
+                                        id="userAccessToggle"
+                                        class="WorkOps-multiselect-trigger w-100">
+                                    <span id="userAccessValue" class="WorkOps-multiselect-trigger-value">Select people</span>
+                                    <span class="WorkOps-multiselect-trigger-caret" aria-hidden="true">▾</span>
+                                </button>
+                                <div id="userAccessMenu"
+                                     class="position-absolute bg-white border rounded shadow-sm mt-1 p-2 w-100 d-none"
+                                     style="max-height: 280px; overflow-y: auto; z-index: 50;">
+                                    <div class="mb-2">
+                                        <input type="search"
+                                               id="userAccessSearch"
+                                               class="form-control form-control-sm"
+                                               placeholder="Search people..." />
+                                    </div>
+                                    <div class="project-right-select-all d-flex align-items-center justify-content-between gap-2 border-bottom pb-2 mb-2">
+                                        <div class="d-flex align-items-center gap-2">
+                                            <input type="checkbox" id="userAccessSelectAll" />
+                                            <label for="userAccessSelectAll" class="mb-0">Select all visible</label>
+                                        </div>
+                                        <button type="button" class="btn btn-link btn-sm p-0" id="userAccessClearAll">Clear all</button>
+                                    </div>
+                                    @foreach (var user in Model.PageData.Users.OrderBy(u => u.Label))
+                                    {
+                                        var isChecked = Model.Input.UserIds.Contains(user.Id);
+                                        <label class="d-flex align-items-center gap-2 py-1 project-right-option" data-label="@user.Label.ToLowerInvariant()">
+                                            <input type="checkbox"
+                                                   name="Input.UserIds"
+                                                   value="@user.Id"
+                                                   checked="@isChecked"
+                                                   class="project-right-checkbox"
+                                                   data-label="@user.Label" />
+                                            <span class="project-right-text">@user.Label</span>
+                                        </label>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mt-4 d-flex gap-2">
+                            <button type="submit" class="WorkOps-button WorkOps-button-primary">Save access</button>
+                            <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Access">Cancel</a>
+                        </div>
+                    </form>
+                }
+            }
+        </div>
+
+        @if (hasProjects)
+        {
+            <aside class="create-help">
+                <div class="side-section">
+                    <label class="side-label">Project</label>
+                    <div class="side-value">Only projects you manage appear in the list.</div>
+                </div>
+                @if (showPeopleSection)
+                {
+                    <div class="side-section">
+                        <label class="side-label">People</label>
+                        <div class="side-value">Saving updates team members only. Project lead and admins always retain access.</div>
+                    </div>
+                }
+            </aside>
+        }
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    @if (showPeopleSection && hasUsers)
+    {
+        <script>
+            (function () {
+                var root = document.getElementById('userAccessDropdown');
+                if (!root) return;
+
+                var toggle = document.getElementById('userAccessToggle');
+                var menu = document.getElementById('userAccessMenu');
+                var value = document.getElementById('userAccessValue');
+                var search = document.getElementById('userAccessSearch');
+                var selectAll = document.getElementById('userAccessSelectAll');
+                var clearAll = document.getElementById('userAccessClearAll');
+                var checks = Array.prototype.slice.call(root.querySelectorAll('.project-right-checkbox'));
+                var options = Array.prototype.slice.call(root.querySelectorAll('.project-right-option'));
+
+                function isVisible(el) {
+                    return el.style.display !== 'none';
+                }
+
+                function updateValue() {
+                    var labels = checks.filter(function (c) { return c.checked; })
+                        .map(function (c) { return c.getAttribute('data-label') || ''; })
+                        .filter(function (x) { return x.length > 0; });
+                    if (!labels.length) {
+                        value.textContent = 'Select people';
+                    } else if (labels.length <= 2) {
+                        value.textContent = labels.join(', ');
+                    } else {
+                        value.textContent = labels.length + ' person(s) selected';
+                    }
+
+                    var visibleChecks = checks.filter(function (c) { return isVisible(c.closest('.project-right-option')); });
+                    var allVisibleChecked = visibleChecks.length > 0 && visibleChecks.every(function (c) { return c.checked; });
+                    selectAll.checked = allVisibleChecked;
+                }
+
+                function applyFilter() {
+                    var q = (search.value || '').trim().toLowerCase();
+                    options.forEach(function (row) {
+                        var label = row.getAttribute('data-label') || '';
+                        row.style.display = (!q || label.indexOf(q) >= 0) ? '' : 'none';
+                    });
+                    updateValue();
+                }
+
+                toggle.addEventListener('click', function () {
+                    menu.classList.toggle('d-none');
+                    if (!menu.classList.contains('d-none')) {
+                        search.focus();
+                    }
+                });
+
+                checks.forEach(function (c) {
+                    c.addEventListener('change', updateValue);
+                });
+
+                search.addEventListener('input', applyFilter);
+                selectAll.addEventListener('change', function () {
+                    options.forEach(function (row) {
+                        if (!isVisible(row)) return;
+                        var cb = row.querySelector('.project-right-checkbox');
+                        if (cb) cb.checked = selectAll.checked;
+                    });
+                    updateValue();
+                });
+
+                if (clearAll) {
+                    clearAll.addEventListener('click', function () {
+                        checks.forEach(function (c) { c.checked = false; });
+                        selectAll.checked = false;
+                        updateValue();
+                    });
+                }
+
+                document.addEventListener('click', function (e) {
+                    if (!root.contains(e.target)) {
+                        menu.classList.add('d-none');
+                    }
+                });
+
+                applyFilter();
+            })();
+        </script>
+    }
+}

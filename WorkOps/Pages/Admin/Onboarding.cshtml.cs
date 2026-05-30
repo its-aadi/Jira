@@ -20,13 +20,11 @@ public class OnboardingModel : PageModel
     [BindProperty]
     public InputModel Input { get; set; } = new();
 
-    public IReadOnlyList<LookupItem> Projects { get; private set; } = [];
     public IReadOnlyList<RoleListItem> Roles { get; private set; } = [];
 
     private async Task LoadPageDataAsync()
     {
         ViewData["LeftNav"] = "adminUsers";
-        Projects = await _repository.GetProjectLookupAsync();
         Roles = await _repository.GetSystemRolesAsync();
     }
 
@@ -53,14 +51,13 @@ public class OnboardingModel : PageModel
 
         try
         {
-            await _repository.CreateUserWithProjectRightsAsync(new UserOnboardingInput
+            await _repository.CreateUserAsync(new UserCreateInput
             {
                 FirstName = Input.FirstName,
                 LastName = Input.LastName,
                 Email = Input.Email,
                 Password = Input.Password,
-                Role = Input.Role,
-                ProjectIds = Input.ProjectIds
+                Role = Input.Role
             });
         }
         catch (InvalidOperationException ex)
@@ -97,7 +94,5 @@ public class OnboardingModel : PageModel
         [Required]
         [StringLength(20)]
         public string Role { get; set; } = UserRoles.DefaultRoleCode;
-
-        public List<int> ProjectIds { get; set; } = [];
     }
 }
