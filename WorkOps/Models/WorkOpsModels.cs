@@ -330,6 +330,10 @@ public sealed class UserCreateInput
     public string LastName { get; set; } = string.Empty;
 
     [Required]
+    [StringLength(50)]
+    public string Designation { get; set; } = string.Empty;
+
+    [Required]
     [EmailAddress]
     public string Email { get; set; } = string.Empty;
 
@@ -349,6 +353,10 @@ public sealed class UserOnboardingInput
 
     [Required]
     public string LastName { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(50)]
+    public string Designation { get; set; } = string.Empty;
 
     [Required]
     [EmailAddress]
@@ -381,6 +389,7 @@ public sealed class UserForAdminEdit
     public int Id { get; init; }
     public string FirstName { get; init; } = string.Empty;
     public string LastName { get; init; } = string.Empty;
+    public string Designation { get; init; } = string.Empty;
     public string Email { get; init; } = string.Empty;
     public string Role { get; init; } = UserRoles.DefaultRoleCode;
     public bool IsActive { get; init; }
@@ -395,6 +404,10 @@ public sealed class UserAdminEditInput
     [Required]
     [StringLength(80)]
     public string LastName { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(50)]
+    public string Designation { get; set; } = string.Empty;
 
     [Required]
     [EmailAddress]
@@ -447,6 +460,214 @@ public sealed class ChangePasswordInput
     [DataType(DataType.Password)]
     [Display(Name = "Confirm new password")]
     public string ConfirmPassword { get; set; } = string.Empty;
+}
+
+public sealed class TimesheetEntryRow
+{
+    public int Id { get; init; }
+    public int? ProjectId { get; init; }
+    public string ProjectName { get; init; } = string.Empty;
+    public string ProjectLabel { get; init; } = string.Empty;
+    public DateTime WorkDate { get; init; }
+    public string Task { get; init; } = string.Empty;
+    public decimal PlannedHours { get; init; }
+    public decimal ActualHours { get; init; }
+    public string Status { get; init; } = string.Empty;
+    public string Notes { get; init; } = string.Empty;
+    public bool IsAdHocProject => ProjectId is null or <= 0;
+}
+
+public sealed class DailyTimesheetView
+{
+    public DateTime WorkDate { get; init; }
+    public IReadOnlyList<TimesheetEntryRow> Entries { get; init; } = [];
+    public decimal TotalPlannedHours => Entries.Sum(e => e.PlannedHours);
+    public decimal TotalActualHours => Entries.Sum(e => e.ActualHours);
+}
+
+public sealed class TimesheetLineInput
+{
+    /// <summary>Registered project id, or 0 when using <see cref="ProjectName"/>.</summary>
+    public int ProjectId { get; set; }
+
+    [StringLength(120)]
+    public string? ProjectName { get; set; }
+
+    [StringLength(200)]
+    public string? Task { get; set; }
+
+    [Range(typeof(decimal), "0", "24")]
+    public decimal? PlannedHours { get; set; }
+
+    [Range(typeof(decimal), "0", "24")]
+    public decimal? ActualHours { get; set; }
+
+    [StringLength(32)]
+    public string? Status { get; set; }
+
+    [StringLength(500)]
+    public string? Notes { get; set; }
+}
+
+public static class TimesheetStatuses
+{
+    public const string NotStarted = "Not started";
+    public const string InProgress = "In progress";
+    public const string Done = "Done";
+    public const string Blocked = "Blocked";
+
+    public static IReadOnlyList<string> All { get; } =
+    [
+        NotStarted,
+        InProgress,
+        Done,
+        Blocked
+    ];
+}
+
+public sealed class SaveTimesheetInput
+{
+    [Required]
+    [DataType(DataType.Date)]
+    public DateTime WorkDate { get; set; }
+
+    public List<TimesheetLineInput> Lines { get; set; } = [];
+}
+
+public sealed class TeamTimesheetRow
+{
+    public int UserId { get; init; }
+    public string UserName { get; init; } = string.Empty;
+    public string UserEmail { get; init; } = string.Empty;
+    public int? ProjectId { get; init; }
+    public string ProjectLabel { get; init; } = string.Empty;
+    public DateTime WorkDate { get; init; }
+    public string Task { get; init; } = string.Empty;
+    public decimal PlannedHours { get; init; }
+    public decimal ActualHours { get; init; }
+    public string Status { get; init; } = string.Empty;
+    public string Notes { get; init; } = string.Empty;
+}
+
+public sealed class TimesheetExportRow
+{
+    public DateTime WorkDate { get; init; }
+    public string ResourceName { get; init; } = string.Empty;
+    public string ProjectLabel { get; init; } = string.Empty;
+    public string Task { get; init; } = string.Empty;
+    public decimal PlannedHours { get; init; }
+    public decimal ActualHours { get; init; }
+    public string Status { get; init; } = string.Empty;
+    public string Notes { get; init; } = string.Empty;
+}
+
+public sealed class TimesheetMissingUser
+{
+    public int UserId { get; init; }
+    public string UserName { get; init; } = string.Empty;
+    public string UserEmail { get; init; } = string.Empty;
+}
+
+public sealed class TeamTimesheetPageData
+{
+    public DateTime WorkDate { get; init; }
+    public int? ProjectId { get; init; }
+    public IReadOnlyList<LookupItem> ProjectOptions { get; init; } = [];
+    public IReadOnlyList<TeamTimesheetRow> Entries { get; init; } = [];
+    public IReadOnlyList<TimesheetMissingUser> MissingUsers { get; init; } = [];
+    public decimal TotalPlannedHours => Entries.Sum(e => e.PlannedHours);
+    public decimal TotalActualHours => Entries.Sum(e => e.ActualHours);
+}
+
+public static class TeamTimesheetSubmissionStatuses
+{
+    public const string Missing = "Missing";
+    public const string Partial = "Partial";
+    public const string Complete = "Complete";
+
+    public static IReadOnlyList<string> All { get; } = [Missing, Partial, Complete];
+}
+
+public enum TimesheetDailyComplianceStatus
+{
+    Weekend,
+    Future,
+    Met,
+    Partial,
+    Missing
+}
+
+public sealed class TeamWeeklyDayColumn
+{
+    public DateTime Date { get; init; }
+    public string DayLabel { get; init; } = string.Empty;
+    public string DateLabel { get; init; } = string.Empty;
+    public bool IsToday { get; init; }
+    public bool IsFuture { get; init; }
+}
+
+public sealed class TeamWeeklyTaskRow
+{
+    public string Task { get; init; } = string.Empty;
+    public string ProjectLabel { get; init; } = string.Empty;
+    public string Status { get; init; } = string.Empty;
+    public IReadOnlyList<decimal> DailyHours { get; init; } = [];
+    public decimal WeeklyTotal => DailyHours.Sum();
+}
+
+public sealed class TeamWeeklyMemberRow
+{
+    public int UserId { get; init; }
+    public string UserName { get; init; } = string.Empty;
+    public string UserEmail { get; init; } = string.Empty;
+    public string Designation { get; init; } = string.Empty;
+    public string SubmissionStatus { get; init; } = TeamTimesheetSubmissionStatuses.Missing;
+    public IReadOnlyList<decimal> DailyHours { get; init; } = [];
+    public IReadOnlyList<TeamWeeklyTaskRow> Tasks { get; init; } = [];
+    public decimal WeeklyTotal => DailyHours.Sum();
+}
+
+public sealed class TeamWeeklyTimesheetPageData
+{
+    public DateTime WeekStart { get; init; }
+    public DateTime WeekEnd { get; init; }
+    public bool IsCurrentWeek { get; init; }
+    public int? MemberUserId { get; init; }
+    public int? ProjectId { get; init; }
+    public IReadOnlyList<TeamWeeklyDayColumn> Days { get; init; } = [];
+    public IReadOnlyList<LookupItem> ProjectOptions { get; init; } = [];
+    public IReadOnlyList<LookupItem> MemberOptions { get; init; } = [];
+    public IReadOnlyList<TeamWeeklyMemberRow> Members { get; init; } = [];
+    public decimal TeamWeeklyTotal => Members.Sum(m => m.WeeklyTotal);
+}
+
+public static class TimesheetDurationFormatter
+{
+    public static string Format(decimal hours)
+    {
+        if (hours <= 0)
+        {
+            return "—";
+        }
+
+        var totalMinutes = (int)Math.Round(hours * 60m, MidpointRounding.AwayFromZero);
+        if (totalMinutes < 60)
+        {
+            return $"{totalMinutes}m";
+        }
+
+        var wholeHours = totalMinutes / 60;
+        var minutes = totalMinutes % 60;
+        return minutes == 0 ? $"{wholeHours}h" : $"{wholeHours}h {minutes:D2}m";
+    }
+}
+
+public sealed class TimesheetReminderInfo
+{
+    public bool Show { get; init; }
+    public string? ReminderType { get; init; }
+    public string WorkDate { get; init; } = string.Empty;
+    public string Message { get; init; } = string.Empty;
 }
 
 public sealed class PagedUsersResult

@@ -45,6 +45,7 @@ public class UserEditModel : PageModel
         {
             FirstName = user.FirstName,
             LastName = user.LastName,
+            Designation = user.Designation,
             Email = user.Email,
             Role = user.Role,
             IsActive = user.IsActive,

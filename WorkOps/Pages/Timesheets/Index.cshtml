@@ -1,0 +1,368 @@
+@page "/Timesheets"
+@model WorkOps.Pages.Timesheets.IndexModel
+@using WorkOps.Models
+@{
+    ViewData["Title"] = "Daily timesheet";
+    ViewData["LeftNav"] = "timesheet";
+    var workDateValue = Model.Input.WorkDate.ToString("yyyy-MM-dd");
+    var otherProjectValue = WorkOps.Pages.Timesheets.IndexModel.OtherProjectValue;
+}
+
+<section class="create-page timesheet-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Daily timesheet</span>
+    </div>
+
+    <div class="create-layout">
+        <div class="create-form-card">
+            <h1>Daily timesheet</h1>
+            <p class="page-muted">
+                Log time for any active project, or enter a name for work on a project that is not onboarded yet.
+                Each task row requires project, task, planned hours, actual hours, and status. Add another task if you need a blank row while filling one in.
+            </p>
+
+            <form method="get" class="mt-4">
+                <div class="field-grid">
+                    <div class="form-field">
+                        <label for="Date">Work date</label>
+                        <input type="date"
+                               id="Date"
+                               name="date"
+                               value="@workDateValue"
+                               max="@DateTime.UtcNow.ToString("yyyy-MM-dd")"
+                               onchange="this.form.submit()" />
+                    </div>
+                </div>
+            </form>
+
+            <form method="post" class="mt-4" novalidate id="timesheetForm">
+                <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+                <input type="hidden" asp-for="Input.WorkDate" />
+
+                <div class="timesheet-summary mb-4 d-flex flex-wrap gap-4">
+                    <span>
+                        <span class="page-muted">Planned (hrs):</span>
+                        <strong id="timesheetTotalPlanned">@Model.Timesheet.TotalPlannedHours.ToString("0.##")</strong>
+                    </span>
+                    <span>
+                        <span class="page-muted">Actual (hrs):</span>
+                        <strong id="timesheetTotalActual">@Model.Timesheet.TotalActualHours.ToString("0.##")</strong>
+                    </span>
+                </div>
+
+                <div id="timesheetEntries" class="timesheet-entries">
+                    @for (var i = 0; i < Model.Input.Lines.Count; i++)
+                    {
+                        var isOther = Model.Input.Lines[i].ProjectId == otherProjectValue;
+                        <div class="timesheet-entry" data-entry-index="@i">
+                            <div class="timesheet-entry-header">
+                                <h2 class="timesheet-entry-title">Task @(i + 1)</h2>
+                                <button type="button"
+                                        class="WorkOps-button WorkOps-button-secondary WorkOps-button-xs timesheet-remove-entry"
+                                        @(Model.Input.Lines.Count <= 1 ? "disabled" : null)>
+                                    Remove
+                                </button>
+                            </div>
+
+                            <div class="field-grid">
+                                <div class="form-field full">
+                                    <label asp-for="Input.Lines[i].ProjectId" class="required-field">Project</label>
+                                    <select asp-for="Input.Lines[i].ProjectId" class="timesheet-project-select">
+                                        <option value="0">Select project</option>
+                                        @foreach (var project in Model.ProjectOptions)
+                                        {
+                                            if (project.Id == Model.Input.Lines[i].ProjectId)
+                                            {
+                                                <option value="@project.Id" selected="selected">@project.Label</option>
+                                            }
+                                            else
+                                            {
+                                                <option value="@project.Id">@project.Label</option>
+                                            }
+                                        }
+                                        @if (isOther)
+                                        {
+                                            <option value="@otherProjectValue" selected="selected">Other</option>
+                                        }
+                                        else
+                                        {
+                                            <option value="@otherProjectValue">Other</option>
+                                        }
+                                    </select>
+                                    <span asp-validation-for="Input.Lines[i].ProjectId" class="text-danger"></span>
+                                </div>
+
+                                <div class="form-field full timesheet-other-name-wrap@(isOther ? string.Empty : " d-none")">
+                                    <label asp-for="Input.Lines[i].ProjectName" class="required-field">Other project name</label>
+                                    <input asp-for="Input.Lines[i].ProjectName"
+                                           class="timesheet-other-name"
+                                           maxlength="120"
+                                           placeholder="Project name"
+                                           disabled="@(isOther ? null : "disabled")" />
+                                    <span asp-validation-for="Input.Lines[i].ProjectName" class="text-danger"></span>
+                                </div>
+
+                                <div class="form-field full">
+                                    <label asp-for="Input.Lines[i].Task" class="required-field">Task</label>
+                                    <textarea asp-for="Input.Lines[i].Task"
+                                              maxlength="200"
+                                              rows="3"
+                                              placeholder="What are you working on?"></textarea>
+                                    <span asp-validation-for="Input.Lines[i].Task" class="text-danger"></span>
+                                </div>
+
+                                <div class="field-grid timesheet-metrics-row full">
+                                    <div class="form-field">
+                                        <label asp-for="Input.Lines[i].PlannedHours" class="required-field">Planned (hrs)</label>
+                                        <input asp-for="Input.Lines[i].PlannedHours"
+                                               type="number"
+                                               step="0.25"
+                                               min="0"
+                                               max="24"
+                                               class="timesheet-planned-input" />
+                                        <span asp-validation-for="Input.Lines[i].PlannedHours" class="text-danger"></span>
+                                    </div>
+
+                                    <div class="form-field">
+                                        <label asp-for="Input.Lines[i].ActualHours" class="required-field">Actual (hrs)</label>
+                                        <input asp-for="Input.Lines[i].ActualHours"
+                                               type="number"
+                                               step="0.25"
+                                               min="0"
+                                               max="24"
+                                               class="timesheet-actual-input" />
+                                        <span asp-validation-for="Input.Lines[i].ActualHours" class="text-danger"></span>
+                                    </div>
+
+                                    <div class="form-field">
+                                        <label asp-for="Input.Lines[i].Status" class="required-field">Status</label>
+                                        <select asp-for="Input.Lines[i].Status">
+                                            <option value="">Select status</option>
+                                            @foreach (var status in Model.StatusOptions)
+                                            {
+                                                if (string.Equals(Model.Input.Lines[i].Status, status, StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    <option value="@status" selected="selected">@status</option>
+                                                }
+                                                else
+                                                {
+                                                    <option value="@status">@status</option>
+                                                }
+                                            }
+                                        </select>
+                                        <span asp-validation-for="Input.Lines[i].Status" class="text-danger"></span>
+                                    </div>
+                                </div>
+
+                                <div class="form-field full">
+                                    <label asp-for="Input.Lines[i].Notes">Note</label>
+                                    <input asp-for="Input.Lines[i].Notes" maxlength="500" placeholder="Additional notes" />
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="d-flex flex-wrap gap-2 align-items-center mt-4">
+                    <button type="button" class="WorkOps-button WorkOps-button-secondary" id="timesheetAddEntry">Add task</button>
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Save timesheet</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</section>
+
+<template id="timesheetEntryTemplate">
+    <div class="timesheet-entry" data-entry-index="__index__">
+        <div class="timesheet-entry-header">
+            <h2 class="timesheet-entry-title">Task __number__</h2>
+            <button type="button" class="WorkOps-button WorkOps-button-secondary WorkOps-button-xs timesheet-remove-entry">Remove</button>
+        </div>
+
+        <div class="field-grid">
+            <div class="form-field full">
+                <label class="required-field">Project</label>
+                <select name="Input.Lines[__index__].ProjectId" class="timesheet-project-select">
+                    <option value="0">Select project</option>
+                    @foreach (var project in Model.ProjectOptions)
+                    {
+                        <option value="@project.Id">@project.Label</option>
+                    }
+                    <option value="@otherProjectValue">Other</option>
+                </select>
+            </div>
+
+            <div class="form-field full timesheet-other-name-wrap d-none">
+                <label class="required-field">Other project name</label>
+                <input name="Input.Lines[__index__].ProjectName"
+                       class="timesheet-other-name"
+                       maxlength="120"
+                       placeholder="Project name"
+                       disabled="disabled" />
+            </div>
+
+            <div class="form-field full">
+                <label class="required-field">Task</label>
+                <textarea name="Input.Lines[__index__].Task"
+                          maxlength="200"
+                          rows="3"
+                          placeholder="What are you working on?"></textarea>
+            </div>
+
+            <div class="field-grid timesheet-metrics-row full">
+                <div class="form-field">
+                    <label class="required-field">Planned (hrs)</label>
+                    <input name="Input.Lines[__index__].PlannedHours"
+                           type="number"
+                           step="0.25"
+                           min="0"
+                           max="24"
+                           class="timesheet-planned-input" />
+                </div>
+
+                <div class="form-field">
+                    <label class="required-field">Actual (hrs)</label>
+                    <input name="Input.Lines[__index__].ActualHours"
+                           type="number"
+                           step="0.25"
+                           min="0"
+                           max="24"
+                           class="timesheet-actual-input" />
+                </div>
+
+                <div class="form-field">
+                    <label class="required-field">Status</label>
+                    <select name="Input.Lines[__index__].Status">
+                        <option value="">Select status</option>
+                        @foreach (var status in Model.StatusOptions)
+                        {
+                            <option value="@status">@status</option>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-field full">
+                <label>Note</label>
+                <input name="Input.Lines[__index__].Notes"
+                       maxlength="500"
+                       placeholder="Additional notes" />
+            </div>
+        </div>
+    </div>
+</template>
+
+<script>
+    (function () {
+        var otherProjectValue = '@otherProjectValue';
+        var entriesContainer = document.getElementById('timesheetEntries');
+        var addBtn = document.getElementById('timesheetAddEntry');
+        var template = document.getElementById('timesheetEntryTemplate');
+        var totalPlannedEl = document.getElementById('timesheetTotalPlanned');
+        var totalActualEl = document.getElementById('timesheetTotalActual');
+
+        function syncOtherProjectField(entry) {
+            var select = entry.querySelector('.timesheet-project-select');
+            var otherWrap = entry.querySelector('.timesheet-other-name-wrap');
+            var otherInput = entry.querySelector('.timesheet-other-name');
+            if (!select || !otherWrap || !otherInput) {
+                return;
+            }
+
+            var isOther = select.value === otherProjectValue;
+            otherWrap.classList.toggle('d-none', !isOther);
+            otherInput.disabled = !isOther;
+            if (!isOther) {
+                otherInput.value = '';
+            }
+        }
+
+        function reindexEntries() {
+            var entries = entriesContainer.querySelectorAll('.timesheet-entry');
+            entries.forEach(function (entry, index) {
+                entry.dataset.entryIndex = String(index);
+                var title = entry.querySelector('.timesheet-entry-title');
+                if (title) {
+                    title.textContent = 'Task ' + (index + 1);
+                }
+
+                entry.querySelectorAll('[name]').forEach(function (input) {
+                    input.name = input.name.replace(/Input\.Lines\[\d+\]/, 'Input.Lines[' + index + ']');
+                });
+
+                var removeBtn = entry.querySelector('.timesheet-remove-entry');
+                if (removeBtn) {
+                    removeBtn.disabled = entries.length <= 1;
+                }
+            });
+            updateTotals();
+        }
+
+        function sumInputs(selector) {
+            var sum = 0;
+            entriesContainer.querySelectorAll(selector).forEach(function (input) {
+                var value = parseFloat(input.value);
+                if (!isNaN(value) && value > 0) {
+                    sum += value;
+                }
+            });
+            return sum;
+        }
+
+        function formatTotal(value) {
+            return value.toFixed(2).replace(/\.00$/, '');
+        }
+
+        function updateTotals() {
+            if (totalPlannedEl) {
+                totalPlannedEl.textContent = formatTotal(sumInputs('.timesheet-planned-input'));
+            }
+            if (totalActualEl) {
+                totalActualEl.textContent = formatTotal(sumInputs('.timesheet-actual-input'));
+            }
+        }
+
+        function bindEntryEvents(entry) {
+            syncOtherProjectField(entry);
+            var select = entry.querySelector('.timesheet-project-select');
+            if (select) {
+                select.addEventListener('change', function () {
+                    syncOtherProjectField(entry);
+                });
+            }
+            entry.querySelectorAll('.timesheet-planned-input, .timesheet-actual-input').forEach(function (input) {
+                input.addEventListener('input', updateTotals);
+            });
+            var removeBtn = entry.querySelector('.timesheet-remove-entry');
+            if (removeBtn) {
+                removeBtn.addEventListener('click', function () {
+                    if (entriesContainer.querySelectorAll('.timesheet-entry').length <= 1) {
+                        return;
+                    }
+                    entry.remove();
+                    reindexEntries();
+                });
+            }
+        }
+
+        entriesContainer.querySelectorAll('.timesheet-entry').forEach(bindEntryEvents);
+        updateTotals();
+
+        if (addBtn && template) {
+            addBtn.addEventListener('click', function () {
+                var index = entriesContainer.querySelectorAll('.timesheet-entry').length;
+                var html = template.innerHTML
+                    .replace(/__index__/g, String(index))
+                    .replace(/__number__/g, String(index + 1));
+                var wrapper = document.createElement('div');
+                wrapper.innerHTML = html.trim();
+                var entry = wrapper.firstElementChild;
+                entriesContainer.appendChild(entry);
+                bindEntryEvents(entry);
+                reindexEntries();
+            });
+        }
+    })();
+</script>

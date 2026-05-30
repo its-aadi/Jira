@@ -1,0 +1,289 @@
+@page "/Timesheets/Team"
+@model WorkOps.Pages.Timesheets.TeamModel
+@using WorkOps.Models
+@{
+    ViewData["Title"] = "Team timesheets";
+    ViewData["LeftNav"] = "teamTimesheet";
+    var pageData = Model.PageData;
+    var prevWeekStart = pageData.WeekStart.AddDays(-7);
+    var nextWeekStart = pageData.WeekStart.AddDays(7);
+    var currentWeekStart = DateTime.UtcNow.Date.AddDays(-(((int)DateTime.UtcNow.Date.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7));
+    var canGoNextWeek = nextWeekStart <= currentWeekStart;
+}
+
+<section class="create-page timesheet-page timesheet-team-week-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Team timesheets</span>
+    </div>
+
+    <div class="create-layout">
+        <div class="create-form-card team-week-card">
+            <div class="team-week-top">
+                <div>
+                    <h1>Team timesheet</h1>
+                    <p class="page-muted mb-0">
+                        @pageData.WeekStart.ToString("MMM d") – @pageData.WeekEnd.ToString("MMM d, yyyy")
+                        @if (pageData.Members.Count > 0)
+                        {
+                            <span class="team-week-hours-summary">
+                                · @Model.FormatWeeklySummary(Model.GetTeamActualHours(), Model.GetTeamTargetHours()) required
+                            </span>
+                        }
+                    </p>
+                    <p class="page-muted team-week-policy mb-0">
+                        @Model.FormatDuration(Model.RequiredDailyHours) minimum per working day
+                        (@string.Join(", ", pageData.Days.Where(d => Model.IsWeekend(d.Date)).Select(d => d.DayLabel)) excluded)
+                    </p>
+                </div>
+                <button type="button"
+                        class="WorkOps-button WorkOps-button-secondary team-ts-download-btn"
+                        id="teamTimesheetDownloadBtn">
+                    Download timesheet
+                </button>
+            </div>
+
+            <div class="team-week-toolbar">
+                <form method="get" class="team-week-filters">
+                    <div class="team-week-filter">
+                        <label for="MemberUserId">Members</label>
+                        <select id="MemberUserId" name="memberUserId" onchange="this.form.submit()">
+                            <option value="">All</option>
+                            @foreach (var member in pageData.MemberOptions)
+                            {
+                                if (member.Id == pageData.MemberUserId)
+                                {
+                                    <option value="@member.Id" selected="selected">@member.Label</option>
+                                }
+                                else
+                                {
+                                    <option value="@member.Id">@member.Label</option>
+                                }
+                            }
+                        </select>
+                    </div>
+                    <div class="team-week-filter">
+                        <label for="ProjectId">Project</label>
+                        <select id="ProjectId" name="projectId" onchange="this.form.submit()">
+                            <option value="">All</option>
+                            @foreach (var project in pageData.ProjectOptions)
+                            {
+                                if (project.Id == pageData.ProjectId)
+                                {
+                                    <option value="@project.Id" selected="selected">@project.Label</option>
+                                }
+                                else
+                                {
+                                    <option value="@project.Id">@project.Label</option>
+                                }
+                            }
+                        </select>
+                    </div>
+                    <input type="hidden" name="weekStart" value="@pageData.WeekStart.ToString("yyyy-MM-dd")" />
+                </form>
+
+                <div class="team-week-nav">
+                    <a class="team-week-nav-btn" href="@Model.BuildWeekUrl(prevWeekStart)" aria-label="Previous week">‹</a>
+                    @if (!pageData.IsCurrentWeek)
+                    {
+                        <a class="team-week-nav-current" href="@Model.BuildWeekUrl(currentWeekStart)">Current week</a>
+                    }
+                    else
+                    {
+                        <span class="team-week-nav-current is-active">Current week</span>
+                    }
+                    @if (canGoNextWeek)
+                    {
+                        <a class="team-week-nav-btn" href="@Model.BuildWeekUrl(nextWeekStart)" aria-label="Next week">›</a>
+                    }
+                    else
+                    {
+                        <span class="team-week-nav-btn is-disabled" aria-hidden="true">›</span>
+                    }
+                </div>
+            </div>
+
+            @if (pageData.Members.Count == 0)
+            {
+                <p class="page-muted team-week-empty">No team timesheet entries match these filters.</p>
+            }
+            else
+            {
+                <div class="team-ts-grid-wrap">
+                    <table class="team-ts-grid">
+                        <thead>
+                            <tr>
+                                <th class="team-ts-col-member">This week</th>
+                                @foreach (var day in pageData.Days)
+                                {
+                                    <th class="team-ts-col-day@(Model.IsWeekend(day.Date) ? " is-weekend" : string.Empty)">
+                                        <span class="team-ts-day-name">@day.DayLabel</span>
+                                        <span class="team-ts-day-date">@day.DateLabel</span>
+                                    </th>
+                                }
+                                <th class="team-ts-col-total">Weekly total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var member in pageData.Members)
+                            {
+                                var isExpanded = false;
+                                var hasTasks = member.Tasks.Count > 0;
+                                var memberStatus = Model.GetMemberSubmissionStatus(member);
+                                var memberActualHours = Model.GetMemberActualHours(member);
+                                var memberTargetHours = Model.GetMemberTargetHours();
+                                <tr class="team-ts-member-row@(isExpanded ? " is-expanded" : string.Empty)"
+                                    data-member-id="@member.UserId">
+                                    <td class="team-ts-member-cell">
+                                        <div class="team-ts-member-inner">
+                                            @if (hasTasks)
+                                            {
+                                                <button type="button"
+                                                        class="team-ts-toggle@(isExpanded ? " is-expanded" : string.Empty)"
+                                                        data-member-id="@member.UserId"
+                                                        aria-expanded="@(isExpanded ? "true" : "false")"
+                                                        aria-label="Toggle tasks for @member.UserName">
+                                                    <span class="team-ts-chevron" aria-hidden="true"></span>
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <span class="team-ts-toggle-spacer" aria-hidden="true"></span>
+                                            }
+                                            <span class="team-ts-avatar @Model.GetAvatarHueClass(member.UserId)">@Model.GetInitials(member.UserName)</span>
+                                            <div class="team-ts-member-text">
+                                                <div class="team-ts-member-name">@member.UserName</div>
+                                                <div class="team-ts-member-designation">@(string.IsNullOrWhiteSpace(member.Designation) ? "—" : member.Designation)</div>
+                                            </div>
+                                            @if (Model.ShowSubmissionStatus(memberStatus))
+                                            {
+                                                <span class="team-ts-status @Model.GetStatusBadgeClass(memberStatus)">
+                                                    @Model.GetSubmissionStatusLabel(memberStatus)
+                                                </span>
+                                            }
+                                        </div>
+                                    </td>
+                                    @for (var dayIndex = 0; dayIndex < pageData.Days.Count; dayIndex++)
+                                    {
+                                        var day = pageData.Days[dayIndex];
+                                        var hours = member.DailyHours[dayIndex];
+                                        var compliance = Model.GetDailyCompliance(day, hours);
+                                        var cellClass = "team-ts-hours-cell";
+                                        if (Model.IsWeekend(day.Date))
+                                        {
+                                            cellClass += " is-weekend";
+                                        }
+                                        else if (hours > 0)
+                                        {
+                                            cellClass += " has-hours";
+                                        }
+
+                                        <td class="@cellClass" title="@Model.GetDailyComplianceTitle(compliance, hours)">
+                                            @if (compliance is TimesheetDailyComplianceStatus.Met
+                                                or TimesheetDailyComplianceStatus.Partial
+                                                or TimesheetDailyComplianceStatus.Missing)
+                                            {
+                                                <span class="@Model.GetDailyComplianceIconClass(compliance)" aria-hidden="true">
+                                                    @if (compliance == TimesheetDailyComplianceStatus.Met)
+                                                    {
+                                                        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                                                            <circle cx="7" cy="7" r="6.5" fill="#fff" stroke="#36b37e" stroke-width="1"/>
+                                                            <path fill="#36b37e" d="M4.2 7.1 6 8.9 9.8 5.1l.9.9-4.7 4.7-2.7-2.7z"/>
+                                                        </svg>
+                                                    }
+                                                    else if (compliance == TimesheetDailyComplianceStatus.Partial)
+                                                    {
+                                                        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                                                            <circle cx="7" cy="7" r="6.5" fill="#fff" stroke="#ff991f" stroke-width="1"/>
+                                                            <path fill="#ff991f" d="M4 7h6v1.2H4z"/>
+                                                        </svg>
+                                                    }
+                                                    else
+                                                    {
+                                                        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                                                            <circle cx="7" cy="7" r="6.5" fill="#fff" stroke="#de350b" stroke-width="1"/>
+                                                            <path fill="#de350b" d="M4.6 4.6l.8-.8L7 5.4l1.6-1.6.8.8L7.8 6.2l1.6 1.6-.8.8L7 7.8 4.6 10.2l-.8-.8 1.6-1.6z"/>
+                                                        </svg>
+                                                    }
+                                                </span>
+                                            }
+                                            <span class="team-ts-hours-value">@Model.FormatDuration(hours)</span>
+                                        </td>
+                                    }
+                                    <td class="team-ts-total-cell team-ts-member-total">
+                                        <strong>@Model.FormatWeeklySummary(memberActualHours, memberTargetHours)</strong>
+                                    </td>
+                                </tr>
+
+                                @foreach (var task in member.Tasks)
+                                {
+                                    var progressClass = Model.GetTaskProgressClass(task.Status, task.WeeklyTotal);
+                                    <tr class="team-ts-task-row@(isExpanded ? string.Empty : " is-collapsed")"
+                                        data-member-id="@member.UserId"
+                                        @(!isExpanded ? "hidden" : null)>
+                                        <td class="team-ts-task-cell">
+                                            <div class="team-ts-task-inner">
+                                                <span class="team-ts-task-ring @progressClass" aria-hidden="true"></span>
+                                                <div class="team-ts-task-text">
+                                                    <div class="team-ts-task-name">@task.Task</div>
+                                                    <div class="team-ts-task-project">@task.ProjectLabel</div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        @for (var dayIndex = 0; dayIndex < pageData.Days.Count; dayIndex++)
+                                        {
+                                            var day = pageData.Days[dayIndex];
+                                            var hours = task.DailyHours[dayIndex];
+                                            <td class="team-ts-hours-cell team-ts-task-hours@(Model.IsWeekend(day.Date) ? " is-weekend" : hours > 0 ? " has-hours" : string.Empty)">
+                                                <span class="team-ts-hours-value">@Model.FormatDuration(hours)</span>
+                                            </td>
+                                        }
+                                        <td class="team-ts-total-cell team-ts-task-total-cell">
+                                            <span class="team-ts-task-total-value">@Model.FormatDuration(task.WeeklyTotal)</span>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</section>
+
+@section Scripts {
+<script>
+    window.teamTimesheetExport = {
+        exportUrl: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Page("/Timesheets/Team"))),
+        weekStart: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(pageData.WeekStart.ToString("yyyy-MM-dd"))),
+        weekEnd: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(pageData.WeekEnd.ToString("yyyy-MM-dd"))),
+        today: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(DateTime.UtcNow.Date.ToString("yyyy-MM-dd"))),
+        memberUserId: @(pageData.MemberUserId?.ToString() ?? "null"),
+        projectId: @(pageData.ProjectId?.ToString() ?? "null")
+    };
+</script>
+<script src="~/js/team-timesheet-export.js" asp-append-version="true"></script>
+<script>
+    (function () {
+        document.querySelectorAll('.team-ts-toggle').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var memberId = button.getAttribute('data-member-id');
+                var expanded = button.classList.toggle('is-expanded');
+                button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+
+                var memberRow = document.querySelector('.team-ts-member-row[data-member-id="' + memberId + '"]');
+                if (memberRow) {
+                    memberRow.classList.toggle('is-expanded', expanded);
+                }
+
+                document.querySelectorAll('.team-ts-task-row[data-member-id="' + memberId + '"]').forEach(function (row) {
+                    row.hidden = !expanded;
+                    row.classList.toggle('is-collapsed', !expanded);
+                });
+            });
+        });
+    })();
+</script>
+}

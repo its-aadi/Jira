@@ -22,4 +22,10 @@ public static class RoleAuthorizationExtensions
 
     public static bool CanViewReports(this ClaimsPrincipal? user)
         => user.HasPermission(PermissionCodes.ReportsView);
+
+    public static bool IsAdmin(this ClaimsPrincipal? user)
+        => string.Equals(
+            user?.FindFirstValue(ClaimTypes.Role),
+            UserRoles.Admin,
+            StringComparison.OrdinalIgnoreCase);
 }

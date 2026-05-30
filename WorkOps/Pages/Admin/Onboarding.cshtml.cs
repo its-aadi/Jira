@@ -55,6 +55,7 @@ public class OnboardingModel : PageModel
             {
                 FirstName = Input.FirstName,
                 LastName = Input.LastName,
+                Designation = Input.Designation,
                 Email = Input.Email,
                 Password = Input.Password,
                 Role = Input.Role
@@ -80,6 +81,10 @@ public class OnboardingModel : PageModel
         [Required]
         [Display(Name = "Last name")]
         public string LastName { get; set; } = string.Empty;
+
+        [Required]
+        [StringLength(50)]
+        public string Designation { get; set; } = string.Empty;
 
         [Required]
         [EmailAddress]

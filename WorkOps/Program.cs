@@ -8,12 +8,15 @@ using WorkOps.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.Configure<TimesheetReminderOptions>(builder.Configuration.GetSection(TimesheetReminderOptions.SectionName));
+builder.Services.AddSingleton<TimesheetComplianceService>();
 builder.Services.AddSingleton<IAuthorizationPolicyProvider, WorkOpsPermissionPolicyProvider>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddSingleton<IWorkOpsRepository, SqlWorkOpsRepository>();
@@ -146,10 +149,45 @@ app.Use(async (context, next) =>
 
     await next();
 });
+app.UseMiddleware<TimesheetReminderMiddleware>();
 app.UseMiddleware<NoCachePrivatePagesMiddleware>();
 app.UseAuthorization();
 
 app.MapGet("/api/auth/session/ping", () => Results.Ok(new { ok = true }))
+    .RequireAuthorization();
+
+app.MapGet("/api/timesheets/reminder", async (HttpContext http, IWorkOpsRepository repository, IOptions<TimesheetReminderOptions> options) =>
+    {
+        var userIdRaw = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(userIdRaw, out var userId) || userId <= 0)
+        {
+            return Results.Unauthorized();
+        }
+
+        if (http.User.IsAdmin())
+        {
+            return Results.Json(new
+            {
+                show = false,
+                reminderType = (string?)null,
+                workDate = (string?)null,
+                message = (string?)null,
+                intervalMinutes = options.Value.ReminderIntervalMinutes,
+                snoozeMinutes = options.Value.SnoozeMinutes
+            });
+        }
+
+        var reminder = await repository.GetTimesheetReminderAsync(userId, options.Value.ReminderHourLocal);
+        return Results.Json(new
+        {
+            show = reminder.Show,
+            reminderType = reminder.ReminderType,
+            workDate = reminder.WorkDate,
+            message = reminder.Message,
+            intervalMinutes = options.Value.ReminderIntervalMinutes,
+            snoozeMinutes = options.Value.SnoozeMinutes
+        });
+    })
     .RequireAuthorization();
 
 app.MapGet("/api/users/search", async (string? q, IWorkOpsRepository repository) =>

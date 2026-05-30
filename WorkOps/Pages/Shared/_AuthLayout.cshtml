@@ -55,18 +55,26 @@
                     .filter(function (txt) { return txt.length > 0; });
             };
 
-            var validationMessages = []
-                .concat(collectTexts('.validation-summary-errors li'))
-                .concat(collectTexts('.validation-summary-errors'))
-                .concat(collectTexts('.field-validation-error'))
-                .concat(collectTexts('.text-danger.field-validation-error'));
-
-            validationMessages.forEach(function (msg) {
-                if (msg !== 'Please correct the following errors:' &&
-                    msg !== 'Please choose "I agree to the workspace terms and product updates." to continue.') {
-                    pushToast('error', msg);
-                }
+            var fieldValidationMessages = Array.from(new Set(
+                collectTexts('.field-validation-error')
+                    .concat(collectTexts('.text-danger.field-validation-error'))
+                    .concat(collectTexts('span.text-danger[data-valmsg-for]'))
+            )).filter(function (msg) {
+                return msg !== 'Please correct the following errors:';
             });
+
+            if (fieldValidationMessages.length > 0) {
+                pushToast('error', 'Please fill in all required fields.');
+            } else {
+                collectTexts('.validation-summary-errors li')
+                    .concat(collectTexts('.validation-summary-errors'))
+                    .forEach(function (msg) {
+                        if (msg !== 'Please correct the following errors:' &&
+                            msg !== 'Please choose "I agree to the workspace terms and product updates." to continue.') {
+                            pushToast('error', msg);
+                        }
+                    });
+            }
 
             var seen = new Set();
             queue.forEach(function (t) {

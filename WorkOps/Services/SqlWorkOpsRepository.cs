@@ -21,6 +21,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     private readonly ILogger<SqlWorkOpsRepository> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IHubContext<NotificationsHub> _notificationsHubContext;
+    private readonly TimesheetComplianceService _timesheetCompliance;
     private readonly VapidDetails? _vapidDetails;
     private readonly WebPushClient _webPushClient = new();
 
@@ -28,13 +29,15 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         IConfiguration configuration,
         ILogger<SqlWorkOpsRepository> logger,
         IHttpContextAccessor httpContextAccessor,
-        IHubContext<NotificationsHub> notificationsHubContext)
+        IHubContext<NotificationsHub> notificationsHubContext,
+        TimesheetComplianceService timesheetCompliance)
     {
         _connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is missing.");
         _logger = logger;
         _httpContextAccessor = httpContextAccessor;
         _notificationsHubContext = notificationsHubContext;
+        _timesheetCompliance = timesheetCompliance;
 
         var webPushSubject = configuration["WebPush:Subject"];
         var webPushPublicKey = configuration["WebPush:PublicKey"];
@@ -538,14 +541,15 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         const string insertSql = """
-            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
+            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
         await using var command = new SqlCommand(insertSql, connection);
         command.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
         command.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+        command.Parameters.AddWithValue("@Designation", input.Designation.Trim());
         command.Parameters.AddWithValue("@Email", email);
         command.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(input.Password));
         var resolvedRole = await ResolveRoleFromDatabaseAsync(connection, null, input.Role);
@@ -591,8 +595,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         const string insertUserSql = """
-            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
+            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
@@ -601,6 +605,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         {
             insertUser.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
             insertUser.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+            insertUser.Parameters.AddWithValue("@Designation", input.Designation.Trim());
             insertUser.Parameters.AddWithValue("@Email", email);
             insertUser.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(input.Password));
             insertUser.Parameters.AddWithValue("@Role", resolvedRole);
@@ -709,6 +714,833 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         {
             throw new InvalidOperationException("Password could not be updated.");
         }
+    }
+
+    public async Task<DailyTimesheetView> GetMyTimesheetAsync(int userId, DateTime workDate)
+    {
+        if (userId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(userId));
+        }
+
+        var normalizedDate = workDate.Date;
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT
+                t.Id,
+                t.ProjectId,
+                ISNULL(t.ProjectName, N'') AS ProjectName,
+                COALESCE(CONCAT(p.[Key], N' - ', p.[Name]), t.ProjectName, N'') AS ProjectLabel,
+                t.WorkDate,
+                ISNULL(t.Task, N'') AS Task,
+                ISNULL(t.PlannedHours, 0) AS PlannedHours,
+                t.Hours AS ActualHours,
+                ISNULL(t.Status, N'') AS Status,
+                ISNULL(t.Notes, N'') AS Notes
+            FROM TimesheetEntries t
+            LEFT JOIN Projects p ON p.Id = t.ProjectId
+            WHERE t.UserId = @UserId
+              AND t.WorkDate = @WorkDate
+            ORDER BY ProjectLabel, t.Id;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@WorkDate", normalizedDate);
+        await using var reader = await command.ExecuteReaderAsync();
+
+        var entries = new List<TimesheetEntryRow>();
+        while (await reader.ReadAsync())
+        {
+            entries.Add(new TimesheetEntryRow
+            {
+                Id = reader.GetInt32(0),
+                ProjectId = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                ProjectName = reader.GetString(2),
+                ProjectLabel = reader.GetString(3),
+                WorkDate = reader.GetDateTime(4).Date,
+                Task = reader.GetString(5),
+                PlannedHours = reader.GetDecimal(6),
+                ActualHours = reader.GetDecimal(7),
+                Status = reader.GetString(8),
+                Notes = reader.GetString(9)
+            });
+        }
+
+        return new DailyTimesheetView
+        {
+            WorkDate = normalizedDate,
+            Entries = entries
+        };
+    }
+
+    public async Task SaveMyTimesheetAsync(int userId, DateTime workDate, IReadOnlyList<TimesheetLineInput> lines)
+    {
+        if (userId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(userId));
+        }
+
+        var normalizedDate = workDate.Date;
+        if (normalizedDate > DateTime.UtcNow.Date)
+        {
+            throw new InvalidOperationException("You cannot log time for a future date.");
+        }
+
+        var validLines = (lines ?? Array.Empty<TimesheetLineInput>())
+            .Select(NormalizeTimesheetLine)
+            .Where(l => (l.ActualHours ?? 0) > 0
+                || !string.IsNullOrWhiteSpace(l.Task)
+                || (l.PlannedHours ?? 0) > 0
+                || !string.IsNullOrWhiteSpace(l.Status)
+                || !string.IsNullOrWhiteSpace(l.Notes)
+                || l.ProjectId > 0
+                || !string.IsNullOrWhiteSpace(l.ProjectName))
+            .Where(l => (l.ActualHours ?? 0) > 0 || (l.PlannedHours ?? 0) > 0 || !string.IsNullOrWhiteSpace(l.Task))
+            .ToList();
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await ApplyAuditSessionContextAsync(connection);
+
+        var userRole = await GetUserRoleByIdAsync(connection, userId);
+        if (string.Equals(userRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Administrators cannot log timesheets.");
+        }
+
+        await using var tx = await connection.BeginTransactionAsync();
+
+        foreach (var line in validLines)
+        {
+            if (line.ProjectId > 0)
+            {
+                const string projectSql = "SELECT COUNT(*) FROM Projects WHERE Id = @ProjectId AND IsActive = 1;";
+                await using var projectCmd = new SqlCommand(projectSql, connection, (SqlTransaction)tx);
+                projectCmd.Parameters.AddWithValue("@ProjectId", line.ProjectId);
+                if (Convert.ToInt32(await projectCmd.ExecuteScalarAsync()) != 1)
+                {
+                    throw new InvalidOperationException("One or more selected projects were not found or are inactive.");
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(line.ProjectName))
+            {
+                throw new InvalidOperationException("Enter a project name for rows that are not linked to an onboarded project.");
+            }
+
+            if ((line.ActualHours ?? 0) > 24 || (line.PlannedHours ?? 0) > 24)
+            {
+                throw new InvalidOperationException("Hours for a single row cannot exceed 24.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(line.Status)
+                && !TimesheetStatuses.All.Contains(line.Status, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("One or more rows have an invalid status.");
+            }
+        }
+
+        const string deleteSql = """
+            DELETE FROM TimesheetEntries
+            WHERE UserId = @UserId AND WorkDate = @WorkDate;
+            """;
+
+        await using (var deleteCmd = new SqlCommand(deleteSql, connection, (SqlTransaction)tx))
+        {
+            deleteCmd.Parameters.AddWithValue("@UserId", userId);
+            deleteCmd.Parameters.AddWithValue("@WorkDate", normalizedDate);
+            await deleteCmd.ExecuteNonQueryAsync();
+        }
+
+        if (validLines.Count > 0)
+        {
+            const string insertSql = """
+                INSERT INTO TimesheetEntries (
+                    UserId, ProjectId, ProjectName, WorkDate, Task, PlannedHours, Hours, Status, Notes,
+                    CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+                VALUES (
+                    @UserId, @ProjectId, @ProjectName, @WorkDate, @Task, @PlannedHours, @Hours, @Status, @Notes,
+                    SYSUTCDATETIME(), SYSUTCDATETIME(), @ActorUserId, @ActorUserId);
+                """;
+
+            var actorId = (object?)GetActorUserId() ?? userId;
+            foreach (var line in validLines)
+            {
+                await using var insertCmd = new SqlCommand(insertSql, connection, (SqlTransaction)tx);
+                insertCmd.Parameters.AddWithValue("@UserId", userId);
+                insertCmd.Parameters.Add("@ProjectId", SqlDbType.Int).Value = line.ProjectId > 0 ? line.ProjectId : DBNull.Value;
+                insertCmd.Parameters.Add("@ProjectName", SqlDbType.NVarChar, 120).Value = line.ProjectId > 0
+                    ? DBNull.Value
+                    : line.ProjectName!.Trim();
+                insertCmd.Parameters.AddWithValue("@WorkDate", normalizedDate);
+                insertCmd.Parameters.Add("@Task", SqlDbType.NVarChar, 200).Value = (object?)line.Task?.Trim() ?? DBNull.Value;
+                insertCmd.Parameters.Add("@PlannedHours", SqlDbType.Decimal).Value = (line.PlannedHours ?? 0) > 0 ? line.PlannedHours : DBNull.Value;
+                insertCmd.Parameters.AddWithValue("@Hours", line.ActualHours ?? 0);
+                insertCmd.Parameters.Add("@Status", SqlDbType.NVarChar, 32).Value = (object?)line.Status?.Trim() ?? DBNull.Value;
+                insertCmd.Parameters.AddWithValue("@Notes", (object?)line.Notes?.Trim() ?? DBNull.Value);
+                insertCmd.Parameters.AddWithValue("@ActorUserId", actorId);
+                await insertCmd.ExecuteNonQueryAsync();
+            }
+        }
+
+        await tx.CommitAsync();
+    }
+
+    public async Task<IReadOnlyList<LookupItem>> GetAllActiveProjectsForTimesheetAsync()
+    {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT Id, CONCAT([Key], N' - ', [Name])
+            FROM Projects
+            WHERE IsActive = 1
+            ORDER BY [Name];
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var items = new List<LookupItem>();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new LookupItem
+            {
+                Id = reader.GetInt32(0),
+                Label = reader.GetString(1)
+            });
+        }
+
+        return items;
+    }
+
+    public async Task<bool> HasTimesheetHoursForDateAsync(int userId, DateTime workDate)
+    {
+        if (userId <= 0)
+        {
+            return false;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string sql = """
+            SELECT CASE WHEN ISNULL(SUM(Hours), 0) > 0 THEN 1 ELSE 0 END
+            FROM TimesheetEntries
+            WHERE UserId = @UserId AND WorkDate = @WorkDate;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@WorkDate", workDate.Date);
+        return Convert.ToInt32(await command.ExecuteScalarAsync()) == 1;
+    }
+
+    public async Task<TimesheetReminderInfo> GetTimesheetReminderAsync(int userId, int reminderHourLocal)
+    {
+        if (userId <= 0)
+        {
+            return new TimesheetReminderInfo();
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var userRole = await GetUserRoleByIdAsync(connection, userId);
+        if (string.Equals(userRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            return new TimesheetReminderInfo();
+        }
+
+        var now = DateTime.Now;
+        var today = now.Date;
+        var yesterday = today.AddDays(-1);
+        var hourThreshold = Math.Clamp(reminderHourLocal, 0, 23);
+
+        if (_timesheetCompliance.IsWeekend(today))
+        {
+            return new TimesheetReminderInfo();
+        }
+
+        if (!_timesheetCompliance.IsWeekend(yesterday)
+            && !await HasTimesheetHoursForDateAsync(userId, yesterday))
+        {
+            return new TimesheetReminderInfo
+            {
+                Show = true,
+                ReminderType = "yesterday",
+                WorkDate = yesterday.ToString("yyyy-MM-dd"),
+                Message = "You have not logged time for yesterday. Please fill in your timesheet when you can."
+            };
+        }
+
+        if (now.Hour >= hourThreshold && !await HasTimesheetHoursForDateAsync(userId, today))
+        {
+            return new TimesheetReminderInfo
+            {
+                Show = true,
+                ReminderType = "today",
+                WorkDate = today.ToString("yyyy-MM-dd"),
+                Message = "Please log your time for today before you wrap up."
+            };
+        }
+
+        return new TimesheetReminderInfo();
+    }
+
+    private static TimesheetLineInput NormalizeTimesheetLine(TimesheetLineInput line)
+    {
+        var projectName = line.ProjectName?.Trim();
+        var task = line.Task?.Trim();
+        var status = line.Status?.Trim();
+        var matchedStatus = TimesheetStatuses.All.FirstOrDefault(s => string.Equals(s, status, StringComparison.OrdinalIgnoreCase));
+
+        return new TimesheetLineInput
+        {
+            ProjectId = line.ProjectId > 0 ? line.ProjectId : 0,
+            ProjectName = string.IsNullOrWhiteSpace(projectName) ? null : projectName,
+            Task = string.IsNullOrWhiteSpace(task) ? null : task,
+            PlannedHours = line.PlannedHours,
+            ActualHours = line.ActualHours,
+            Status = matchedStatus,
+            Notes = line.Notes
+        };
+    }
+
+    public async Task<TeamTimesheetPageData> GetTeamTimesheetsAsync(int actorUserId, DateTime workDate, int? projectId)
+    {
+        if (actorUserId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(actorUserId));
+        }
+
+        var normalizedDate = workDate.Date;
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var actorRole = await GetUserRoleByIdAsync(connection, actorUserId);
+        var isAdmin = string.Equals(actorRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase);
+
+        var projectOptions = new List<LookupItem>();
+        const string projectsSql = """
+            SELECT DISTINCT p.Id, CONCAT(p.[Key], N' - ', p.[Name]) AS ProjectLabel
+            FROM Projects p
+            WHERE p.IsActive = 1
+              AND (
+                    @IsAdmin = 1
+                    OR EXISTS (
+                        SELECT 1
+                        FROM UserProjectRights upr
+                        WHERE upr.ProjectId = p.Id
+                          AND upr.UserId = @ActorUserId
+                    )
+              )
+            ORDER BY ProjectLabel;
+            """;
+
+        await using (var projectsCmd = new SqlCommand(projectsSql, connection))
+        {
+            projectsCmd.Parameters.AddWithValue("@IsAdmin", isAdmin ? 1 : 0);
+            projectsCmd.Parameters.AddWithValue("@ActorUserId", actorUserId);
+            await using var projectsReader = await projectsCmd.ExecuteReaderAsync();
+            while (await projectsReader.ReadAsync())
+            {
+                projectOptions.Add(new LookupItem
+                {
+                    Id = projectsReader.GetInt32(0),
+                    Label = projectsReader.GetString(1)
+                });
+            }
+        }
+
+        if (projectId is > 0 && projectOptions.All(p => p.Id != projectId))
+        {
+            projectId = null;
+        }
+
+        const string entriesSql = """
+            SELECT
+                t.UserId,
+                LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))) AS UserName,
+                u.Email,
+                t.ProjectId,
+                COALESCE(CONCAT(p.[Key], N' - ', p.[Name]), t.ProjectName, N'') AS ProjectLabel,
+                t.WorkDate,
+                ISNULL(t.Task, N'') AS Task,
+                ISNULL(t.PlannedHours, 0) AS PlannedHours,
+                t.Hours AS ActualHours,
+                ISNULL(t.Status, N'') AS Status,
+                ISNULL(t.Notes, N'') AS Notes
+            FROM TimesheetEntries t
+            INNER JOIN Users u ON u.Id = t.UserId
+            LEFT JOIN Projects p ON p.Id = t.ProjectId
+            WHERE t.WorkDate = @WorkDate
+              AND u.[Role] <> @AdminRole
+              AND (t.Hours > 0 OR ISNULL(t.PlannedHours, 0) > 0 OR ISNULL(t.Task, N'') <> N'')
+              AND (
+                    @IsAdmin = 1
+                    OR t.ProjectId IS NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM UserProjectRights upr
+                        WHERE upr.ProjectId = t.ProjectId
+                          AND upr.UserId = @ActorUserId
+                    )
+              )
+              AND (@ProjectId IS NULL OR t.ProjectId = @ProjectId)
+            ORDER BY UserName, ProjectLabel, t.Id;
+            """;
+
+        var entries = new List<TeamTimesheetRow>();
+        await using (var entriesCmd = new SqlCommand(entriesSql, connection))
+        {
+            entriesCmd.Parameters.AddWithValue("@WorkDate", normalizedDate);
+            entriesCmd.Parameters.AddWithValue("@IsAdmin", isAdmin ? 1 : 0);
+            entriesCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+            entriesCmd.Parameters.AddWithValue("@ActorUserId", actorUserId);
+            entriesCmd.Parameters.Add("@ProjectId", SqlDbType.Int).Value = projectId ?? (object)DBNull.Value;
+            await using var entriesReader = await entriesCmd.ExecuteReaderAsync();
+            while (await entriesReader.ReadAsync())
+            {
+                entries.Add(new TeamTimesheetRow
+                {
+                    UserId = entriesReader.GetInt32(0),
+                    UserName = entriesReader.GetString(1),
+                    UserEmail = entriesReader.GetString(2),
+                    ProjectId = entriesReader.IsDBNull(3) ? null : entriesReader.GetInt32(3),
+                    ProjectLabel = entriesReader.GetString(4),
+                    WorkDate = entriesReader.GetDateTime(5).Date,
+                    Task = entriesReader.GetString(6),
+                    PlannedHours = entriesReader.GetDecimal(7),
+                    ActualHours = entriesReader.GetDecimal(8),
+                    Status = entriesReader.GetString(9),
+                    Notes = entriesReader.GetString(10)
+                });
+            }
+        }
+
+        const string missingSql = """
+            SELECT
+                u.Id,
+                LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))) AS UserName,
+                u.Email
+            FROM Users u
+            WHERE u.IsActive = 1
+              AND u.[Role] <> @AdminRole
+              AND NOT EXISTS (
+                    SELECT 1
+                    FROM TimesheetEntries t
+                    WHERE t.UserId = u.Id
+                      AND t.WorkDate = @WorkDate
+                      AND t.Hours > 0
+              )
+            ORDER BY UserName, u.Id;
+            """;
+
+        var missingUsers = new List<TimesheetMissingUser>();
+        await using (var missingCmd = new SqlCommand(missingSql, connection))
+        {
+            missingCmd.Parameters.AddWithValue("@WorkDate", normalizedDate);
+            missingCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+            await using var missingReader = await missingCmd.ExecuteReaderAsync();
+            while (await missingReader.ReadAsync())
+            {
+                missingUsers.Add(new TimesheetMissingUser
+                {
+                    UserId = missingReader.GetInt32(0),
+                    UserName = missingReader.GetString(1),
+                    UserEmail = missingReader.GetString(2)
+                });
+            }
+        }
+
+        return new TeamTimesheetPageData
+        {
+            WorkDate = normalizedDate,
+            ProjectId = projectId,
+            ProjectOptions = projectOptions,
+            Entries = entries,
+            MissingUsers = missingUsers
+        };
+    }
+
+    public async Task<TeamWeeklyTimesheetPageData> GetTeamWeeklyTimesheetsAsync(
+        int actorUserId,
+        DateTime weekStart,
+        int? memberUserId,
+        int? projectId)
+    {
+        if (actorUserId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(actorUserId));
+        }
+
+        var normalizedWeekStart = GetWeekStartMonday(weekStart.Date);
+        var normalizedWeekEnd = normalizedWeekStart.AddDays(6);
+        var today = DateTime.UtcNow.Date;
+        var isCurrentWeek = normalizedWeekStart <= today && today <= normalizedWeekEnd;
+
+        var days = Enumerable.Range(0, 7)
+            .Select(offset =>
+            {
+                var date = normalizedWeekStart.AddDays(offset);
+                return new TeamWeeklyDayColumn
+                {
+                    Date = date,
+                    DayLabel = date.ToString("ddd").ToUpperInvariant(),
+                    DateLabel = date.ToString("MMM d").ToUpperInvariant(),
+                    IsToday = date == today,
+                    IsFuture = date > today
+                };
+            })
+            .ToList();
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var actorRole = await GetUserRoleByIdAsync(connection, actorUserId);
+        var isAdmin = string.Equals(actorRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase);
+
+        var projectOptions = new List<LookupItem>();
+        const string projectsSql = """
+            SELECT DISTINCT p.Id, CONCAT(p.[Key], N' - ', p.[Name]) AS ProjectLabel
+            FROM Projects p
+            WHERE p.IsActive = 1
+              AND (
+                    @IsAdmin = 1
+                    OR EXISTS (
+                        SELECT 1
+                        FROM UserProjectRights upr
+                        WHERE upr.ProjectId = p.Id
+                          AND upr.UserId = @ActorUserId
+                    )
+              )
+            ORDER BY ProjectLabel;
+            """;
+
+        await using (var projectsCmd = new SqlCommand(projectsSql, connection))
+        {
+            projectsCmd.Parameters.AddWithValue("@IsAdmin", isAdmin ? 1 : 0);
+            projectsCmd.Parameters.AddWithValue("@ActorUserId", actorUserId);
+            await using var projectsReader = await projectsCmd.ExecuteReaderAsync();
+            while (await projectsReader.ReadAsync())
+            {
+                projectOptions.Add(new LookupItem
+                {
+                    Id = projectsReader.GetInt32(0),
+                    Label = projectsReader.GetString(1)
+                });
+            }
+        }
+
+        if (projectId is > 0 && projectOptions.All(p => p.Id != projectId))
+        {
+            projectId = null;
+        }
+
+        const string membersSql = """
+            SELECT
+                u.Id,
+                LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))) AS UserName,
+                u.Email,
+                u.Designation
+            FROM Users u
+            WHERE u.IsActive = 1
+              AND u.[Role] <> @AdminRole
+            ORDER BY UserName, u.Id;
+            """;
+
+        var teamMembers = new List<(int UserId, string UserName, string UserEmail, string Designation)>();
+        await using (var membersCmd = new SqlCommand(membersSql, connection))
+        {
+            membersCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+            await using var membersReader = await membersCmd.ExecuteReaderAsync();
+            while (await membersReader.ReadAsync())
+            {
+                teamMembers.Add((
+                    membersReader.GetInt32(0),
+                    membersReader.GetString(1),
+                    membersReader.GetString(2),
+                    membersReader.GetString(3)));
+            }
+        }
+
+        var memberOptions = teamMembers
+            .Select(m => new LookupItem { Id = m.UserId, Label = m.UserName })
+            .ToList();
+
+        if (memberUserId is > 0 && teamMembers.All(m => m.UserId != memberUserId))
+        {
+            memberUserId = null;
+        }
+
+        const string entriesSql = """
+            SELECT
+                t.UserId,
+                t.ProjectId,
+                COALESCE(CONCAT(p.[Key], N' - ', p.[Name]), t.ProjectName, N'') AS ProjectLabel,
+                t.WorkDate,
+                ISNULL(t.Task, N'') AS Task,
+                t.Hours AS ActualHours,
+                ISNULL(t.Status, N'') AS Status
+            FROM TimesheetEntries t
+            INNER JOIN Users u ON u.Id = t.UserId
+            LEFT JOIN Projects p ON p.Id = t.ProjectId
+            WHERE t.WorkDate >= @WeekStart
+              AND t.WorkDate <= @WeekEnd
+              AND u.[Role] <> @AdminRole
+              AND (t.Hours > 0 OR ISNULL(t.PlannedHours, 0) > 0 OR ISNULL(t.Task, N'') <> N'')
+              AND (
+                    @IsAdmin = 1
+                    OR t.ProjectId IS NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM UserProjectRights upr
+                        WHERE upr.ProjectId = t.ProjectId
+                          AND upr.UserId = @ActorUserId
+                    )
+              )
+              AND (@ProjectId IS NULL OR t.ProjectId = @ProjectId)
+              AND (@MemberUserId IS NULL OR t.UserId = @MemberUserId)
+            ORDER BY t.UserId, ProjectLabel, t.Task, t.WorkDate, t.Id;
+            """;
+
+        var entries = new List<(int UserId, int? ProjectId, string ProjectLabel, DateTime WorkDate, string Task, decimal ActualHours, string Status)>();
+        await using (var entriesCmd = new SqlCommand(entriesSql, connection))
+        {
+            entriesCmd.Parameters.AddWithValue("@WeekStart", normalizedWeekStart);
+            entriesCmd.Parameters.AddWithValue("@WeekEnd", normalizedWeekEnd);
+            entriesCmd.Parameters.AddWithValue("@IsAdmin", isAdmin ? 1 : 0);
+            entriesCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+            entriesCmd.Parameters.AddWithValue("@ActorUserId", actorUserId);
+            entriesCmd.Parameters.Add("@ProjectId", SqlDbType.Int).Value = projectId ?? (object)DBNull.Value;
+            entriesCmd.Parameters.Add("@MemberUserId", SqlDbType.Int).Value = memberUserId ?? (object)DBNull.Value;
+            await using var entriesReader = await entriesCmd.ExecuteReaderAsync();
+            while (await entriesReader.ReadAsync())
+            {
+                entries.Add((
+                    entriesReader.GetInt32(0),
+                    entriesReader.IsDBNull(1) ? null : entriesReader.GetInt32(1),
+                    entriesReader.GetString(2),
+                    entriesReader.GetDateTime(3).Date,
+                    entriesReader.GetString(4),
+                    entriesReader.GetDecimal(5),
+                    entriesReader.GetString(6)));
+            }
+        }
+
+        var entriesByUser = entries
+            .GroupBy(e => e.UserId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var members = new List<TeamWeeklyMemberRow>();
+        foreach (var member in teamMembers)
+        {
+            if (memberUserId is > 0 && member.UserId != memberUserId)
+            {
+                continue;
+            }
+
+            var userEntries = entriesByUser.GetValueOrDefault(member.UserId) ?? [];
+            var memberDailyHours = new decimal[7];
+            foreach (var entry in userEntries)
+            {
+                var dayIndex = (entry.WorkDate - normalizedWeekStart).Days;
+                if (dayIndex is >= 0 and < 7)
+                {
+                    memberDailyHours[dayIndex] += entry.ActualHours;
+                }
+            }
+
+            var taskRows = userEntries
+                .GroupBy(e => $"{e.ProjectId}|{e.ProjectLabel}|{e.Task}", StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g.First().ProjectLabel, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(g => g.First().Task, StringComparer.OrdinalIgnoreCase)
+                .Select(group =>
+                {
+                    var taskDailyHours = new decimal[7];
+                    foreach (var entry in group)
+                    {
+                        var dayIndex = (entry.WorkDate - normalizedWeekStart).Days;
+                        if (dayIndex is >= 0 and < 7)
+                        {
+                            taskDailyHours[dayIndex] += entry.ActualHours;
+                        }
+                    }
+
+                    var status = group
+                        .Select(e => e.Status)
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .GroupBy(s => s, StringComparer.OrdinalIgnoreCase)
+                        .OrderByDescending(g => g.Count())
+                        .Select(g => g.Key)
+                        .FirstOrDefault() ?? string.Empty;
+
+                    var first = group.First();
+                    return new TeamWeeklyTaskRow
+                    {
+                        Task = string.IsNullOrWhiteSpace(first.Task) ? "Untitled task" : first.Task,
+                        ProjectLabel = first.ProjectLabel,
+                        Status = status,
+                        DailyHours = taskDailyHours
+                    };
+                })
+                .Where(t => t.WeeklyTotal > 0)
+                .ToList();
+
+            members.Add(new TeamWeeklyMemberRow
+            {
+                UserId = member.UserId,
+                UserName = member.UserName,
+                UserEmail = member.UserEmail,
+                Designation = member.Designation,
+                DailyHours = memberDailyHours,
+                Tasks = taskRows
+            });
+        }
+
+        return new TeamWeeklyTimesheetPageData
+        {
+            WeekStart = normalizedWeekStart,
+            WeekEnd = normalizedWeekEnd,
+            IsCurrentWeek = isCurrentWeek,
+            MemberUserId = memberUserId,
+            ProjectId = projectId,
+            Days = days,
+            ProjectOptions = projectOptions,
+            MemberOptions = memberOptions,
+            Members = members
+        };
+    }
+
+    public async Task<IReadOnlyList<TimesheetExportRow>> GetTimesheetExportRowsAsync(
+        int actorUserId,
+        DateTime dateFrom,
+        DateTime dateTo,
+        int? memberUserId,
+        int? projectId)
+    {
+        if (actorUserId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(actorUserId));
+        }
+
+        var normalizedFrom = dateFrom.Date;
+        var normalizedTo = dateTo.Date;
+        if (normalizedFrom > normalizedTo)
+        {
+            (normalizedFrom, normalizedTo) = (normalizedTo, normalizedFrom);
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var actorRole = await GetUserRoleByIdAsync(connection, actorUserId);
+        var isAdmin = string.Equals(actorRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase);
+
+        if (projectId is > 0)
+        {
+            const string projectAccessSql = """
+                SELECT COUNT(*)
+                FROM Projects p
+                WHERE p.Id = @ProjectId
+                  AND p.IsActive = 1
+                  AND (
+                        @IsAdmin = 1
+                        OR EXISTS (
+                            SELECT 1
+                            FROM UserProjectRights upr
+                            WHERE upr.ProjectId = p.Id
+                              AND upr.UserId = @ActorUserId
+                        )
+                  );
+                """;
+
+            await using var projectAccessCmd = new SqlCommand(projectAccessSql, connection);
+            projectAccessCmd.Parameters.AddWithValue("@ProjectId", projectId.Value);
+            projectAccessCmd.Parameters.AddWithValue("@IsAdmin", isAdmin ? 1 : 0);
+            projectAccessCmd.Parameters.AddWithValue("@ActorUserId", actorUserId);
+            if (Convert.ToInt32(await projectAccessCmd.ExecuteScalarAsync()) != 1)
+            {
+                projectId = null;
+            }
+        }
+
+        const string exportSql = """
+            SELECT
+                t.WorkDate,
+                LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))) AS ResourceName,
+                COALESCE(CONCAT(p.[Key], N' - ', p.[Name]), t.ProjectName, N'') AS ProjectLabel,
+                ISNULL(t.Task, N'') AS Task,
+                ISNULL(t.PlannedHours, 0) AS PlannedHours,
+                t.Hours AS ActualHours,
+                ISNULL(t.Status, N'') AS Status,
+                ISNULL(t.Notes, N'') AS Notes
+            FROM TimesheetEntries t
+            INNER JOIN Users u ON u.Id = t.UserId
+            LEFT JOIN Projects p ON p.Id = t.ProjectId
+            WHERE t.WorkDate >= @DateFrom
+              AND t.WorkDate <= @DateTo
+              AND u.[Role] <> @AdminRole
+              AND (t.Hours > 0 OR ISNULL(t.PlannedHours, 0) > 0 OR ISNULL(t.Task, N'') <> N'')
+              AND (
+                    @IsAdmin = 1
+                    OR t.ProjectId IS NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM UserProjectRights upr
+                        WHERE upr.ProjectId = t.ProjectId
+                          AND upr.UserId = @ActorUserId
+                    )
+              )
+              AND (@ProjectId IS NULL OR t.ProjectId = @ProjectId)
+              AND (@MemberUserId IS NULL OR t.UserId = @MemberUserId)
+            ORDER BY t.WorkDate, ResourceName, ProjectLabel, t.Id;
+            """;
+
+        var rows = new List<TimesheetExportRow>();
+        await using var command = new SqlCommand(exportSql, connection);
+        command.Parameters.AddWithValue("@DateFrom", normalizedFrom);
+        command.Parameters.AddWithValue("@DateTo", normalizedTo);
+        command.Parameters.AddWithValue("@IsAdmin", isAdmin ? 1 : 0);
+        command.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+        command.Parameters.AddWithValue("@ActorUserId", actorUserId);
+        command.Parameters.Add("@ProjectId", SqlDbType.Int).Value = projectId ?? (object)DBNull.Value;
+        command.Parameters.Add("@MemberUserId", SqlDbType.Int).Value = memberUserId ?? (object)DBNull.Value;
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(new TimesheetExportRow
+            {
+                WorkDate = reader.GetDateTime(0).Date,
+                ResourceName = reader.GetString(1),
+                ProjectLabel = reader.GetString(2),
+                Task = reader.GetString(3),
+                PlannedHours = reader.GetDecimal(4),
+                ActualHours = reader.GetDecimal(5),
+                Status = reader.GetString(6),
+                Notes = reader.GetString(7)
+            });
+        }
+
+        return rows;
+    }
+
+    private static DateTime GetWeekStartMonday(DateTime date)
+    {
+        var diff = ((int)date.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
+        return date.AddDays(-diff).Date;
+    }
+
+    private static async Task<string?> GetUserRoleByIdAsync(SqlConnection connection, int userId)
+    {
+        const string sql = "SELECT [Role] FROM Users WHERE Id = @UserId;";
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@UserId", userId);
+        return (string?)await command.ExecuteScalarAsync();
     }
 
     public async Task<int?> GetUserIdByEmailAsync(string email)
@@ -870,7 +1702,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await connection.OpenAsync();
 
         const string userSql = """
-            SELECT Id, FirstName, LastName, Email, [Role], IsActive
+            SELECT Id, FirstName, LastName, Designation, Email, [Role], IsActive
             FROM Users
             WHERE Id = @Id;
             """;
@@ -885,9 +1717,10 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         var id = ur.GetInt32(0);
         var firstName = ur.IsDBNull(1) ? string.Empty : ur.GetString(1);
         var lastName = ur.IsDBNull(2) ? string.Empty : ur.GetString(2);
-        var emailVal = ur.IsDBNull(3) ? string.Empty : ur.GetString(3);
-        var role = ur.IsDBNull(4) ? UserRoles.DefaultRoleCode : ur.GetString(4);
-        var isActive = !ur.IsDBNull(5) && ur.GetBoolean(5);
+        var designation = ur.IsDBNull(3) ? string.Empty : ur.GetString(3);
+        var emailVal = ur.IsDBNull(4) ? string.Empty : ur.GetString(4);
+        var role = ur.IsDBNull(5) ? UserRoles.DefaultRoleCode : ur.GetString(5);
+        var isActive = !ur.IsDBNull(6) && ur.GetBoolean(6);
         await ur.CloseAsync();
 
         return new UserForAdminEdit
@@ -895,6 +1728,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             Id = id,
             FirstName = firstName,
             LastName = lastName,
+            Designation = designation,
             Email = emailVal,
             Role = role,
             IsActive = isActive
@@ -942,6 +1776,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 UPDATE Users
                 SET FirstName = @FirstName,
                     LastName = @LastName,
+                    Designation = @Designation,
                     Email = @Email,
                     PasswordHash = @PasswordHash,
                     [Role] = @Role,
@@ -953,6 +1788,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             await using var up = new SqlCommand(updateSql, connection, (SqlTransaction)tx);
             up.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
             up.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+            up.Parameters.AddWithValue("@Designation", input.Designation.Trim());
             up.Parameters.AddWithValue("@Email", email);
             up.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(newPasswordTrimmed!));
             up.Parameters.AddWithValue("@Role", resolvedRole);
@@ -970,6 +1806,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 UPDATE Users
                 SET FirstName = @FirstName,
                     LastName = @LastName,
+                    Designation = @Designation,
                     Email = @Email,
                     [Role] = @Role,
                     IsActive = @IsActive,
@@ -980,6 +1817,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             await using var up = new SqlCommand(updateSql, connection, (SqlTransaction)tx);
             up.Parameters.AddWithValue("@FirstName", input.FirstName.Trim());
             up.Parameters.AddWithValue("@LastName", input.LastName.Trim());
+            up.Parameters.AddWithValue("@Designation", input.Designation.Trim());
             up.Parameters.AddWithValue("@Email", email);
             up.Parameters.AddWithValue("@Role", resolvedRole);
             up.Parameters.AddWithValue("@IsActive", input.IsActive);
@@ -3169,6 +4007,118 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 CREATE INDEX IX_UserSessions_UserId ON UserSessions(UserId);
             END;
 
+            IF OBJECT_ID(N'TimesheetEntries', N'U') IS NULL
+            BEGIN
+                CREATE TABLE TimesheetEntries
+                (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    UserId INT NOT NULL,
+                    ProjectId INT NULL,
+                    ProjectName NVARCHAR(120) NULL,
+                    WorkDate DATE NOT NULL,
+                    Task NVARCHAR(200) NULL,
+                    PlannedHours DECIMAL(5,2) NULL,
+                    Hours DECIMAL(5,2) NOT NULL,
+                    Status NVARCHAR(32) NULL,
+                    Notes NVARCHAR(500) NULL,
+                    CreatedUtc DATETIME2(3) NOT NULL CONSTRAINT DF_TimesheetEntries_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+                    UpdatedUtc DATETIME2(3) NULL,
+                    CreatedBy INT NULL,
+                    UpdatedBy INT NULL,
+                    CONSTRAINT FK_TimesheetEntries_Users FOREIGN KEY (UserId) REFERENCES Users(Id),
+                    CONSTRAINT FK_TimesheetEntries_Projects FOREIGN KEY (ProjectId) REFERENCES Projects(Id),
+                    CONSTRAINT FK_TimesheetEntries_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(Id),
+                    CONSTRAINT FK_TimesheetEntries_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES Users(Id),
+                    CONSTRAINT CK_TimesheetEntries_Hours CHECK (Hours >= 0 AND Hours <= 24),
+                    CONSTRAINT CK_TimesheetEntries_PlannedHours CHECK (PlannedHours IS NULL OR (PlannedHours >= 0 AND PlannedHours <= 24)),
+                    CONSTRAINT CK_TimesheetEntries_Project CHECK (
+                        (ProjectId IS NOT NULL AND ProjectName IS NULL)
+                        OR (ProjectId IS NULL AND ProjectName IS NOT NULL AND LTRIM(RTRIM(ProjectName)) <> N'')
+                    )
+                );
+                CREATE INDEX IX_TimesheetEntries_WorkDate ON TimesheetEntries(WorkDate);
+                CREATE INDEX IX_TimesheetEntries_UserId_WorkDate ON TimesheetEntries(UserId, WorkDate);
+            END;
+
+            IF OBJECT_ID(N'TimesheetEntries', N'U') IS NOT NULL
+            BEGIN
+                IF COL_LENGTH('TimesheetEntries', 'ProjectName') IS NULL
+                    ALTER TABLE TimesheetEntries ADD ProjectName NVARCHAR(120) NULL;
+
+                IF COL_LENGTH('TimesheetEntries', 'Task') IS NULL
+                    ALTER TABLE TimesheetEntries ADD Task NVARCHAR(200) NULL;
+
+                IF COL_LENGTH('TimesheetEntries', 'PlannedHours') IS NULL
+                    ALTER TABLE TimesheetEntries ADD PlannedHours DECIMAL(5,2) NULL;
+
+                IF COL_LENGTH('TimesheetEntries', 'Status') IS NULL
+                    ALTER TABLE TimesheetEntries ADD Status NVARCHAR(32) NULL;
+
+                IF EXISTS (
+                    SELECT 1
+                    FROM sys.columns
+                    WHERE object_id = OBJECT_ID(N'TimesheetEntries')
+                      AND name = N'ProjectId'
+                      AND is_nullable = 0
+                )
+                BEGIN
+                    ALTER TABLE TimesheetEntries ALTER COLUMN ProjectId INT NULL;
+                END;
+
+                IF EXISTS (
+                    SELECT 1
+                    FROM sys.indexes
+                    WHERE object_id = OBJECT_ID(N'TimesheetEntries')
+                      AND name = N'UX_TimesheetEntries_User_Project_Date'
+                )
+                BEGIN
+                    DROP INDEX UX_TimesheetEntries_User_Project_Date ON TimesheetEntries;
+                END;
+
+                IF EXISTS (
+                    SELECT 1
+                    FROM sys.indexes
+                    WHERE object_id = OBJECT_ID(N'TimesheetEntries')
+                      AND name = N'UX_TimesheetEntries_User_ProjectId_Date'
+                )
+                BEGIN
+                    DROP INDEX UX_TimesheetEntries_User_ProjectId_Date ON TimesheetEntries;
+                END;
+
+                IF EXISTS (
+                    SELECT 1
+                    FROM sys.indexes
+                    WHERE object_id = OBJECT_ID(N'TimesheetEntries')
+                      AND name = N'UX_TimesheetEntries_User_ProjectName_Date'
+                )
+                BEGIN
+                    DROP INDEX UX_TimesheetEntries_User_ProjectName_Date ON TimesheetEntries;
+                END;
+
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM sys.indexes
+                    WHERE object_id = OBJECT_ID(N'TimesheetEntries')
+                      AND name = N'IX_TimesheetEntries_UserId_WorkDate'
+                )
+                BEGIN
+                    CREATE INDEX IX_TimesheetEntries_UserId_WorkDate ON TimesheetEntries(UserId, WorkDate);
+                END;
+
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM sys.check_constraints
+                    WHERE parent_object_id = OBJECT_ID(N'TimesheetEntries')
+                      AND name = N'CK_TimesheetEntries_Project'
+                )
+                BEGIN
+                    ALTER TABLE TimesheetEntries ADD CONSTRAINT CK_TimesheetEntries_Project CHECK (
+                        (ProjectId IS NOT NULL AND ProjectName IS NULL)
+                        OR (ProjectId IS NULL AND ProjectName IS NOT NULL AND LTRIM(RTRIM(ProjectName)) <> N'')
+                    );
+                END;
+            END;
+
             IF COL_LENGTH('UserSessions', 'RememberMe') IS NOT NULL
             BEGIN
                 DECLARE @UserSessionsRememberMeDef sysname;
@@ -3257,6 +4207,12 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
             IF COL_LENGTH('Users', 'IsActive') IS NULL
                 ALTER TABLE Users ADD IsActive BIT NOT NULL CONSTRAINT DF_Users_IsActive_Rtm DEFAULT(1);
+            IF COL_LENGTH('Users', 'Designation') IS NULL
+            BEGIN
+                ALTER TABLE Users ADD Designation NVARCHAR(50) NULL;
+                EXEC(N'UPDATE Users SET Designation = N'''' WHERE Designation IS NULL;');
+                ALTER TABLE Users ALTER COLUMN Designation NVARCHAR(50) NOT NULL;
+            END
             IF COL_LENGTH('Users', 'Role') IS NULL
                 ALTER TABLE Users ADD [Role] NVARCHAR(20) NULL;
             IF COL_LENGTH('Users', 'Role') IS NOT NULL
@@ -3506,6 +4462,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                             VALUES
                                 (N''FirstName'', CONVERT(NVARCHAR(MAX), d.FirstName), CONVERT(NVARCHAR(MAX), i.FirstName)),
                                 (N''LastName'', CONVERT(NVARCHAR(MAX), d.LastName), CONVERT(NVARCHAR(MAX), i.LastName)),
+                                (N''Designation'', CONVERT(NVARCHAR(MAX), d.Designation), CONVERT(NVARCHAR(MAX), i.Designation)),
                                 (N''Email'', CONVERT(NVARCHAR(MAX), d.Email), CONVERT(NVARCHAR(MAX), i.Email)),
                                 (N''PasswordHash'', CONVERT(NVARCHAR(MAX), d.PasswordHash), CONVERT(NVARCHAR(MAX), i.PasswordHash)),
                                 (N''IsActive'', CONVERT(NVARCHAR(MAX), d.IsActive), CONVERT(NVARCHAR(MAX), i.IsActive)),

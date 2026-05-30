@@ -1,7 +1,10 @@
 @using System.Security.Claims
 @using System.Text.Json
+@using WorkOps.Middleware
+@using WorkOps.Options
 @using WorkOps.Services
 @inject IWorkOpsRepository Repository
+@inject Microsoft.Extensions.Options.IOptions<TimesheetReminderOptions> TimesheetReminderOptions
 @{
     // Pages set ViewData["LeftNav"] = kanban | projectList | create so the layout does not depend on route quirks.
     var leftNav = ViewData["LeftNav"] as string;
@@ -46,6 +49,10 @@
     var canManageProjects = User.CanManageProjects();
     var canEditWorkItems = User.CanEditWorkItems();
     var canManageUsers = User.CanManageUsers();
+    var canViewReports = User.CanViewReports();
+    var isAdmin = User.IsAdmin();
+    var showTimesheets = User.Identity?.IsAuthenticated == true && !isAdmin;
+    var showTeamTimesheets = canViewReports;
     var sidebarProjects = await Repository.GetProjectsListAsync();
     int? currentProjectId = null;
     if (int.TryParse(ViewContext.RouteData.Values["id"]?.ToString(), out var routeProjectId) && routeProjectId > 0)
@@ -76,6 +83,11 @@
     var isNavAdminUsers = leftNav == "adminUsers"
         || pathNoQuery.StartsWith("/admin/users", StringComparison.OrdinalIgnoreCase)
         || pathNoQuery.StartsWith("/admin/onboarding", StringComparison.OrdinalIgnoreCase);
+    var isNavTimesheet = leftNav == "timesheet"
+        || pathNoQuery.StartsWith("/Timesheets", StringComparison.OrdinalIgnoreCase)
+            && !pathNoQuery.StartsWith("/Timesheets/Team", StringComparison.OrdinalIgnoreCase);
+    var isNavTeamTimesheet = leftNav == "teamTimesheet"
+        || pathNoQuery.StartsWith("/Timesheets/Team", StringComparison.OrdinalIgnoreCase);
     var toastSuccess = TempData[UiToastExtensions.SuccessKey] as string;
     var toastError = TempData[UiToastExtensions.ErrorKey] as string;
     var toastInfo = TempData[UiToastExtensions.InfoKey] as string;
@@ -216,6 +228,14 @@
             {
                 <a class="@(isNavProjectAccess ? "active" : string.Empty)" asp-page="/Projects/Access">Project access</a>
             }
+            @if (showTimesheets)
+            {
+                <a class="@(isNavTimesheet ? "active" : string.Empty)" asp-page="/Timesheets/Index">Daily timesheet</a>
+            }
+            @if (showTeamTimesheets)
+            {
+                <a class="@(isNavTeamTimesheet ? "active" : string.Empty)" asp-page="/Timesheets/Team">Team timesheets</a>
+            }
             @if (canManageUsers)
             {
                 <a class="@(isNavAdminUsers ? "active" : string.Empty)" asp-page="/Admin/Users">Users</a>
@@ -269,13 +289,37 @@
     </script>
     @if (User.Identity?.IsAuthenticated == true)
     {
-        <script>
-            window.addEventListener('pageshow', function (e) {
-                if (e.persisted) {
-                    window.location.reload();
-                }
-            });
-        </script>
+        if (isAdmin)
+        {
+            <script>window.workopsTimesheetReminder = { disabled: true };</script>
+        }
+        else
+        {
+            var initialTimesheetReminder = ViewContext.HttpContext.Items[TimesheetReminderMiddleware.ItemKey] as WorkOps.Models.TimesheetReminderInfo;
+            <script>
+                window.workopsTimesheetReminder = {
+                    userId: @Html.Raw(JsonSerializer.Serialize(currentUserIdClaim ?? string.Empty)),
+                    initial: @Html.Raw(JsonSerializer.Serialize(new
+                    {
+                        show = initialTimesheetReminder?.Show ?? false,
+                        reminderType = initialTimesheetReminder?.ReminderType,
+                        workDate = initialTimesheetReminder?.WorkDate,
+                        message = initialTimesheetReminder?.Message
+                    })),
+                    intervalMinutes: @TimesheetReminderOptions.Value.ReminderIntervalMinutes,
+                    snoozeMinutes: @TimesheetReminderOptions.Value.SnoozeMinutes,
+                    weekendDays: @Html.Raw(JsonSerializer.Serialize(TimesheetReminderOptions.Value.WeekendDays))
+                };
+            </script>
+            <script>
+                window.addEventListener('pageshow', function (e) {
+                    if (e.persisted) {
+                        window.location.reload();
+                    }
+                });
+            </script>
+            <script src="~/js/timesheet-reminder.js" asp-append-version="true"></script>
+        }
     }
     <script>
         (function () {
@@ -295,17 +339,25 @@
                     .filter(function (txt) { return txt.length > 0; });
             };
 
-            var validationMessages = []
-                .concat(collectTexts('.validation-summary-errors li'))
-                .concat(collectTexts('.validation-summary-errors'))
-                .concat(collectTexts('.field-validation-error'))
-                .concat(collectTexts('.text-danger.field-validation-error'));
-
-            validationMessages.forEach(function (msg) {
-                if (msg !== 'Please correct the following errors:') {
-                    pushToast('error', msg);
-                }
+            var fieldValidationMessages = Array.from(new Set(
+                collectTexts('.field-validation-error')
+                    .concat(collectTexts('.text-danger.field-validation-error'))
+                    .concat(collectTexts('span.text-danger[data-valmsg-for]'))
+            )).filter(function (msg) {
+                return msg !== 'Please correct the following errors:';
             });
+
+            if (fieldValidationMessages.length > 0) {
+                pushToast('error', 'Please fill in all required fields.');
+            } else {
+                collectTexts('.validation-summary-errors li')
+                    .concat(collectTexts('.validation-summary-errors'))
+                    .forEach(function (msg) {
+                        if (msg !== 'Please correct the following errors:') {
+                            pushToast('error', msg);
+                        }
+                    });
+            }
 
             var seen = new Set();
             queue.forEach(function (t) {

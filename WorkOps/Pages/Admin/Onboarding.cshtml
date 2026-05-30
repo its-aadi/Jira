@@ -31,6 +31,11 @@
                         <span asp-validation-for="Input.LastName" class="text-danger"></span>
                     </div>
                     <div class="form-field">
+                        <label asp-for="Input.Designation"></label>
+                        <input asp-for="Input.Designation" maxlength="50" placeholder="e.g. Senior Developer" />
+                        <span asp-validation-for="Input.Designation" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
                         <label asp-for="Input.Email"></label>
                         <input asp-for="Input.Email" />
                         <span asp-validation-for="Input.Email" class="text-danger"></span>

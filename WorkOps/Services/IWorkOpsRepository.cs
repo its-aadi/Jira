@@ -20,6 +20,24 @@ public interface IWorkOpsRepository
 
     Task ChangeUserPasswordAsync(int userId, string currentPassword, string newPassword);
 
+    Task<DailyTimesheetView> GetMyTimesheetAsync(int userId, DateTime workDate);
+    Task SaveMyTimesheetAsync(int userId, DateTime workDate, IReadOnlyList<TimesheetLineInput> lines);
+    Task<IReadOnlyList<LookupItem>> GetAllActiveProjectsForTimesheetAsync();
+    Task<bool> HasTimesheetHoursForDateAsync(int userId, DateTime workDate);
+    Task<TimesheetReminderInfo> GetTimesheetReminderAsync(int userId, int reminderHourLocal);
+    Task<TeamTimesheetPageData> GetTeamTimesheetsAsync(int actorUserId, DateTime workDate, int? projectId);
+    Task<TeamWeeklyTimesheetPageData> GetTeamWeeklyTimesheetsAsync(
+        int actorUserId,
+        DateTime weekStart,
+        int? memberUserId,
+        int? projectId);
+    Task<IReadOnlyList<TimesheetExportRow>> GetTimesheetExportRowsAsync(
+        int actorUserId,
+        DateTime dateFrom,
+        DateTime dateTo,
+        int? memberUserId,
+        int? projectId);
+
     /// <summary>Returns the user id for a matching email, or null if not found.</summary>
     Task<int?> GetUserIdByEmailAsync(string email);
     Task<string?> GetUserRoleByEmailAsync(string email);

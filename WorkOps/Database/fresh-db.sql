@@ -33,6 +33,7 @@ IF OBJECT_ID(N'dbo.IssueAttachments', N'U') IS NOT NULL DROP TABLE dbo.IssueAtta
 IF OBJECT_ID(N'dbo.Comments', N'U') IS NOT NULL DROP TABLE dbo.Comments;
 IF OBJECT_ID(N'dbo.IssueParentLinks', N'U') IS NOT NULL DROP TABLE dbo.IssueParentLinks;
 IF OBJECT_ID(N'dbo.UserSessions', N'U') IS NOT NULL DROP TABLE dbo.UserSessions;
+IF OBJECT_ID(N'dbo.TimesheetEntries', N'U') IS NOT NULL DROP TABLE dbo.TimesheetEntries;
 IF OBJECT_ID(N'dbo.Issues', N'U') IS NOT NULL DROP TABLE dbo.Issues;
 IF OBJECT_ID(N'dbo.Projects', N'U') IS NOT NULL DROP TABLE dbo.Projects;
 IF OBJECT_ID(N'dbo.Users', N'U') IS NOT NULL DROP TABLE dbo.Users;
@@ -74,6 +75,7 @@ CREATE TABLE dbo.Users
     Id            INT IDENTITY(1,1) NOT NULL,
     FirstName     NVARCHAR(80)      NOT NULL,
     LastName      NVARCHAR(80)      NOT NULL,
+    Designation   NVARCHAR(50)      NOT NULL,
     Email         NVARCHAR(200)     NOT NULL,
     PasswordHash  NVARCHAR(255)     NOT NULL,
     [Role]        NVARCHAR(20)      NOT NULL CONSTRAINT DF_Users_Role DEFAULT (N'ReadOnly'),
@@ -264,6 +266,42 @@ GO
 CREATE INDEX IX_UserSessions_UserId ON dbo.UserSessions(UserId);
 GO
 
+CREATE TABLE dbo.TimesheetEntries
+(
+    Id           INT IDENTITY(1,1) NOT NULL,
+    UserId       INT               NOT NULL,
+    ProjectId    INT               NULL,
+    ProjectName  NVARCHAR(120)     NULL,
+    WorkDate     DATE              NOT NULL,
+    Task         NVARCHAR(200)     NULL,
+    PlannedHours DECIMAL(5,2)      NULL,
+    Hours        DECIMAL(5,2)      NOT NULL,
+    Status       NVARCHAR(32)      NULL,
+    Notes        NVARCHAR(500)     NULL,
+    CreatedUtc   DATETIME2(3)      NOT NULL CONSTRAINT DF_TimesheetEntries_CreatedUtc DEFAULT (SYSUTCDATETIME()),
+    UpdatedUtc   DATETIME2(3)      NULL,
+    CreatedBy    INT               NULL,
+    UpdatedBy    INT               NULL,
+    CONSTRAINT PK_TimesheetEntries PRIMARY KEY CLUSTERED (Id),
+    CONSTRAINT FK_TimesheetEntries_Users FOREIGN KEY (UserId) REFERENCES dbo.Users(Id),
+    CONSTRAINT FK_TimesheetEntries_Projects FOREIGN KEY (ProjectId) REFERENCES dbo.Projects(Id),
+    CONSTRAINT FK_TimesheetEntries_Users_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES dbo.Users (Id),
+    CONSTRAINT FK_TimesheetEntries_Users_UpdatedBy FOREIGN KEY (UpdatedBy) REFERENCES dbo.Users (Id),
+    CONSTRAINT CK_TimesheetEntries_Hours CHECK (Hours >= 0 AND Hours <= 24),
+    CONSTRAINT CK_TimesheetEntries_PlannedHours CHECK (PlannedHours IS NULL OR (PlannedHours >= 0 AND PlannedHours <= 24)),
+    CONSTRAINT CK_TimesheetEntries_Project CHECK (
+        (ProjectId IS NOT NULL AND ProjectName IS NULL)
+        OR (ProjectId IS NULL AND ProjectName IS NOT NULL AND LTRIM(RTRIM(ProjectName)) <> N'')
+    )
+);
+GO
+
+CREATE INDEX IX_TimesheetEntries_WorkDate ON dbo.TimesheetEntries(WorkDate);
+GO
+
+CREATE INDEX IX_TimesheetEntries_UserId_WorkDate ON dbo.TimesheetEntries(UserId, WorkDate);
+GO
+
 /* Audit triggers */
 CREATE TRIGGER dbo.TR_Users_Audit
 ON dbo.Users
@@ -319,6 +357,7 @@ BEGIN
         VALUES
             (N'FirstName', CONVERT(NVARCHAR(MAX), d.FirstName), CONVERT(NVARCHAR(MAX), i.FirstName)),
             (N'LastName', CONVERT(NVARCHAR(MAX), d.LastName), CONVERT(NVARCHAR(MAX), i.LastName)),
+            (N'Designation', CONVERT(NVARCHAR(MAX), d.Designation), CONVERT(NVARCHAR(MAX), i.Designation)),
             (N'Email', CONVERT(NVARCHAR(MAX), d.Email), CONVERT(NVARCHAR(MAX), i.Email)),
             (N'PasswordHash', CONVERT(NVARCHAR(MAX), d.PasswordHash), CONVERT(NVARCHAR(MAX), i.PasswordHash)),
             (N'IsActive', CONVERT(NVARCHAR(MAX), d.IsActive), CONVERT(NVARCHAR(MAX), i.IsActive)),
@@ -575,9 +614,9 @@ VALUES
     (N'Contributor', N'WorkItems.Edit');
 GO
 
-INSERT INTO dbo.Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
+INSERT INTO dbo.Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
 VALUES
-    (N'Ava', N'Patel', N'ava.patel@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Admin', SYSUTCDATETIME(), SYSUTCDATETIME());
+    (N'Ava', N'Patel', N'Administrator', N'ava.patel@seed.local', N'$2a$11$7C2vAq9Bj8f9i8W7qQv6EeWmXr.2uKxV9umxj8F5L8xw96Woc7f7K', N'Admin', SYSUTCDATETIME(), SYSUTCDATETIME());
 GO
 
 UPDATE u SET u.CreatedBy = u.Id, u.UpdatedBy = u.Id FROM dbo.Users u;
