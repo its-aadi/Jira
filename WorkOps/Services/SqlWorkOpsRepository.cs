@@ -5079,16 +5079,18 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         const string insertSql = """
-            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, SYSUTCDATETIME(), NULL, @Actor, NULL);
+            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, @Actor, NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
         await using var insertCommand = tx is null ? new SqlCommand(insertSql, connection) : new SqlCommand(insertSql, connection, tx);
         insertCommand.Parameters.AddWithValue("@FirstName", first);
         insertCommand.Parameters.AddWithValue("@LastName", last);
+        insertCommand.Parameters.AddWithValue("@Designation", "Team member");
         insertCommand.Parameters.AddWithValue("@Email", email);
         insertCommand.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")));
+        insertCommand.Parameters.AddWithValue("@Role", UserRoles.Contributor);
         insertCommand.Parameters.AddWithValue("@Actor", actor);
         var newId = Convert.ToInt32(await insertCommand.ExecuteScalarAsync());
 

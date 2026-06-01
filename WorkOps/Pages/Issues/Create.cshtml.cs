@@ -209,7 +209,8 @@ public class CreateModel : PageModel
         catch (InvalidOperationException ex)
         {
             _logger.LogWarning(ex, "Create issue rejected for project {ProjectId}", Input.ProjectId);
-            AddGenericSaveError();
+            ModelState.AddModelError(string.Empty, ex.Message);
+            TempData.SetError(ex.Message);
             return Page();
         }
         catch (SqlException ex)
