@@ -8,17 +8,23 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.Data.SqlClient;
 
 namespace WorkOps.Pages.Issues;
 
 [Authorize(Policy = WorkOpsAuthPolicies.WorkItemsEdit)]
 public class CreateModel : PageModel
 {
-    private readonly IWorkOpsRepository _repository;
+    private const string GenericSaveErrorMessage =
+        "Could not save the work item. Please check your entries and try again.";
 
-    public CreateModel(IWorkOpsRepository repository)
+    private readonly IWorkOpsRepository _repository;
+    private readonly ILogger<CreateModel> _logger;
+
+    public CreateModel(IWorkOpsRepository repository, ILogger<CreateModel> logger)
     {
         _repository = repository;
+        _logger = logger;
     }
 
     [BindProperty]
@@ -150,15 +156,15 @@ public class CreateModel : PageModel
             return Page();
         }
 
-        var softWarnings = await CollectSoftWarningsAsync();
-        if (softWarnings.Count > 0)
-        {
-            TempData.SetInfo(string.Join(" ", softWarnings));
-        }
-
         int issueId;
         try
         {
+            var softWarnings = await CollectSoftWarningsAsync();
+            if (softWarnings.Count > 0)
+            {
+                TempData.SetInfo(string.Join(" ", softWarnings));
+            }
+
             issueId = await _repository.CreateIssueAsync(Input);
 
             if (AttachmentFiles.Count > 0)
@@ -192,25 +198,43 @@ public class CreateModel : PageModel
             }
 
             TempData.SetSuccess("Work item created successfully.");
+
+            if (!string.IsNullOrWhiteSpace(ReturnUrl) && Url.IsLocalUrl(ReturnUrl))
+            {
+                return LocalRedirect(ReturnUrl);
+            }
+
+            return RedirectToPage("/Issues/Details", new { id = issueId });
         }
         catch (InvalidOperationException ex)
         {
-            ModelState.AddModelError(string.Empty, ex.Message);
-            TempData.SetError(ex.Message);
+            _logger.LogWarning(ex, "Create issue rejected for project {ProjectId}", Input.ProjectId);
+            AddGenericSaveError();
             return Page();
         }
-
-        if (!string.IsNullOrWhiteSpace(ReturnUrl) && Url.IsLocalUrl(ReturnUrl))
+        catch (SqlException ex)
         {
-            return LocalRedirect(ReturnUrl);
+            _logger.LogError(ex, "Database error while creating issue for project {ProjectId}", Input.ProjectId);
+            AddGenericSaveError();
+            return Page();
         }
-
-        return RedirectToPage("/Issues/Details", new { id = issueId });
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unexpected error while creating issue for project {ProjectId}", Input.ProjectId);
+            AddGenericSaveError();
+            return Page();
+        }
     }
 
     public string FormatStatus(string status) =>
         Workflow.Statuses.FirstOrDefault(s => string.Equals(s.Key, status, StringComparison.OrdinalIgnoreCase))?.Label
         ?? IssueStatusExtensions.ToLabel(status);
+
+    private void AddGenericSaveError()
+    {
+        ModelState.AddModelError(string.Empty, GenericSaveErrorMessage);
+        TempData.SetError(GenericSaveErrorMessage);
+    }
 
     private async Task SetReporterDisplayAsync()
     {
@@ -321,7 +345,15 @@ public class CreateModel : PageModel
             return;
         }
 
-        Workflow = await _repository.GetProjectWorkflowAsync(Input.ProjectId);
+        try
+        {
+            Workflow = await _repository.GetProjectWorkflowAsync(Input.ProjectId);
+        }
+        catch (InvalidOperationException)
+        {
+            Workflow = ProjectWorkflowConfig.CreateDefault();
+        }
+
         Statuses = Workflow.Statuses.Select(s => s.Key).ToList();
 
         if (string.IsNullOrWhiteSpace(Input.Status) || !Statuses.Contains(Input.Status, StringComparer.OrdinalIgnoreCase))

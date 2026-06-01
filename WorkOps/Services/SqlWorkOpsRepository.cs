@@ -62,6 +62,70 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return int.TryParse(s, out var id) && id > 0 ? id : null;
     }
 
+    private static async Task<bool> UserExistsAsync(SqlConnection connection, SqlTransaction? transaction, int userId)
+    {
+        const string sql = "SELECT 1 FROM Users WHERE Id = @Id;";
+        await using var command = transaction is null
+            ? new SqlCommand(sql, connection)
+            : new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@Id", userId);
+        return await command.ExecuteScalarAsync() is not null;
+    }
+
+    /// <summary>JWT actor when present in <c>Users</c>; otherwise <paramref name="fallbackUserId"/>.</summary>
+    private async Task<int> ResolveActorUserIdAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        int fallbackUserId)
+    {
+        var actor = GetActorUserId();
+        if (actor is int id && await UserExistsAsync(connection, transaction, id))
+        {
+            return id;
+        }
+
+        return fallbackUserId;
+    }
+
+    private string? GetAuthenticatedEmail() =>
+        _httpContextAccessor.HttpContext?.User.FindFirstValue(ClaimTypes.Email);
+
+    private static async Task<int?> TryGetUserIdByEmailAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        string email)
+    {
+        const string sql = "SELECT Id FROM Users WHERE LOWER(Email) = LOWER(@Email) AND IsActive = 1;";
+        await using var command = transaction is null
+            ? new SqlCommand(sql, connection)
+            : new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@Email", email.Trim());
+        var result = await command.ExecuteScalarAsync();
+        return result is null or DBNull ? null : Convert.ToInt32(result);
+    }
+
+    private async Task<int?> ResolveAuthenticatedUserIdAsync(SqlConnection connection, SqlTransaction? transaction)
+    {
+        var email = GetAuthenticatedEmail();
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        return await TryGetUserIdByEmailAsync(connection, transaction, email);
+    }
+
+    private async Task<int?> ResolveOptionalActorUserIdAsync(SqlConnection connection, SqlTransaction? transaction)
+    {
+        var actor = GetActorUserId();
+        if (actor is int id && await UserExistsAsync(connection, transaction, id))
+        {
+            return id;
+        }
+
+        return await ResolveAuthenticatedUserIdAsync(connection, transaction);
+    }
+
     /// <summary>Returns canonical <c>Roles.[Code]</c> or null if unknown.</summary>
     private static async Task<string?> ResolveRoleFromDatabaseAsync(
         SqlConnection connection,
@@ -95,7 +159,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await EnsureAuditEventsMergedColumnsAsync(connection);
 
         var http = _httpContextAccessor.HttpContext;
-        var actorUserId = GetActorUserId();
+        var actorUserId = await ResolveOptionalActorUserIdAsync(connection, null);
+
         Guid? correlationId = null;
         if (http is not null && Guid.TryParse(http.TraceIdentifier, out var parsed))
         {
@@ -2633,9 +2698,10 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         {
             var projectKey = await GetProjectKeyAsync(connection, transaction, input.ProjectId);
             var nextNumber = await GetNextIssueNumberAsync(connection, transaction, input.ProjectId);
-            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim());
-            var reporterUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Reporter.Trim());
-            var actor = GetActorUserId() ?? reporterUserId;
+            var reporterUserId = await ResolveAuthenticatedUserIdAsync(connection, transaction)
+                ?? throw new InvalidOperationException("Could not resolve your account. Sign out and sign in again.");
+            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim(), reporterUserId);
+            var actor = await ResolveActorUserIdAsync(connection, transaction, reporterUserId);
             var by = (object)actor;
 
             const string insertSql = """
@@ -2718,8 +2784,15 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         try
         {
-            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim());
-            var actorUserId = GetActorUserId() ?? assigneeUserId;
+            var actorFallback = await ResolveAuthenticatedUserIdAsync(connection, transaction) ?? 0;
+            var assigneeUserId = await EnsureUserByDisplayNameAsync(
+                connection,
+                transaction,
+                input.Assignee.Trim(),
+                actorFallback > 0 ? actorFallback : null);
+            var actorUserId = actorFallback > 0
+                ? await ResolveActorUserIdAsync(connection, transaction, actorFallback)
+                : assigneeUserId;
             var by = (object)actorUserId;
             var parentIssueId = await GetParentIssueIdForChildAsync(connection, transaction, issueId);
             if (parentIssueId.HasValue)
@@ -2795,7 +2868,12 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         try
         {
-            var authorUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Author.Trim());
+            var authorFallback = await ResolveAuthenticatedUserIdAsync(connection, transaction) ?? 0;
+            var authorUserId = await EnsureUserByDisplayNameAsync(
+                connection,
+                transaction,
+                input.Author.Trim(),
+                authorFallback > 0 ? authorFallback : null);
             var cBy = (object)authorUserId;
 
             const string insertSql = """
@@ -3376,11 +3454,18 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             createdUtc
         };
 
-        await _notificationsHubContext.Clients
-            .User(mentionedUserId.ToString())
-            .SendAsync(
-                "notificationReceived",
-                notificationPayload);
+        try
+        {
+            await _notificationsHubContext.Clients
+                .User(mentionedUserId.ToString())
+                .SendAsync(
+                    "notificationReceived",
+                    notificationPayload);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send live notification to user {UserId}", mentionedUserId);
+        }
 
         await SendWebPushNotificationAsync(mentionedUserId, notificationPayload);
     }
@@ -4192,7 +4277,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
             MERGE RolePermissions AS trp
             USING (VALUES
-                (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
+                (N'Admin', N'Users.Manage'), (N'Admin', N'Projects.Manage'), (N'Admin', N'WorkItems.Edit'), (N'Admin', N'Reports.View'),
                 (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
                 (N'Contributor', N'WorkItems.Edit')
             ) AS srp(RoleCode, PermissionCode)
@@ -4944,7 +5029,11 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return DeliveryModelExtensions.Kanban;
     }
 
-    private async Task<int> EnsureUserByDisplayNameAsync(SqlConnection connection, SqlTransaction? tx, string displayName)
+    private async Task<int> EnsureUserByDisplayNameAsync(
+        SqlConnection connection,
+        SqlTransaction? tx,
+        string displayName,
+        int? createdByFallback = null)
     {
         var name = displayName.Trim();
         var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -4975,7 +5064,19 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             suffix++;
         }
 
-        var actor = (object?)GetActorUserId() ?? DBNull.Value;
+        object actor = DBNull.Value;
+        if (createdByFallback is int fallbackId)
+        {
+            actor = await ResolveActorUserIdAsync(connection, tx, fallbackId);
+        }
+        else
+        {
+            var optionalActor = await ResolveOptionalActorUserIdAsync(connection, tx);
+            if (optionalActor is int actorId)
+            {
+                actor = actorId;
+            }
+        }
 
         const string insertSql = """
             INSERT INTO Users (FirstName, LastName, Email, PasswordHash, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)

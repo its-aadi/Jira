@@ -31,7 +31,9 @@ public sealed class WorkOpsPermissionPolicyProvider : IAuthorizationPolicyProvid
             {
                 var policy = new AuthorizationPolicyBuilder()
                     .RequireAuthenticatedUser()
-                    .RequireClaim(PermissionClaimTypes.Permission, code)
+                    .RequireAssertion(context =>
+                        context.User.IsAdmin()
+                        || context.User.HasClaim(PermissionClaimTypes.Permission, code))
                     .Build();
 
                 return Task.FromResult<AuthorizationPolicy?>(policy);
