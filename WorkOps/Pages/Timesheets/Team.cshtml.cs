@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using ClosedXML.Excel;
 using WorkOps.Models;
 using WorkOps.Services;
@@ -7,7 +8,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace WorkOps.Pages.Timesheets;
 
-[Authorize(Policy = WorkOpsAuthPolicies.ReportsView)]
+[Authorize]
 public class TeamModel : PageModel
 {
     private const string ExcelMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -34,6 +35,14 @@ public class TeamModel : PageModel
 
     public decimal RequiredDailyHours => _compliance.RequiredDailyHours;
 
+    public bool CanViewAllMembers => User.IsAdmin() || User.CanViewReports();
+
+    public bool CanAddTimesheet => !User.IsAdmin();
+
+    public string PageHeading => CanViewAllMembers ? "Team timesheet" : "My timesheet";
+
+    public string ExportTitlePrefix => CanViewAllMembers ? "Team timesheet" : "My timesheet";
+
     public async Task<IActionResult> OnGetAsync()
     {
         var userId = GetCurrentUserId();
@@ -42,11 +51,12 @@ public class TeamModel : PageModel
             return Unauthorized();
         }
 
+        var memberFilter = ResolveMemberUserId(userId.Value);
         var weekStart = GetWeekStartMonday(WeekStart ?? DateTime.UtcNow.Date);
         PageData = await _repository.GetTeamWeeklyTimesheetsAsync(
             userId.Value,
             weekStart,
-            MemberUserId,
+            memberFilter,
             ProjectId);
 
         return Page();
@@ -77,11 +87,12 @@ public class TeamModel : PageModel
             return BadRequest("Date range cannot exceed one year.");
         }
 
+        var memberFilter = ResolveMemberUserId(userId.Value);
         var rows = await _repository.GetTimesheetExportRowsAsync(
             userId.Value,
             normalizedFrom,
             normalizedTo,
-            MemberUserId,
+            memberFilter,
             ProjectId);
 
         const int colCount = 8;
@@ -91,7 +102,7 @@ public class TeamModel : PageModel
         var titleRange = worksheet.Range(1, 1, 1, colCount);
         titleRange.Merge();
         var titleCell = worksheet.Cell(1, 1);
-        titleCell.SetValue($"Team timesheet — {normalizedFrom:yyyy-MM-dd} to {normalizedTo:yyyy-MM-dd}");
+        titleCell.SetValue($"{ExportTitlePrefix} — {normalizedFrom:yyyy-MM-dd} to {normalizedTo:yyyy-MM-dd}");
         titleCell.Style.Font.SetBold();
         titleCell.Style.Font.SetFontSize(14);
         titleCell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
@@ -152,7 +163,8 @@ public class TeamModel : PageModel
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         stream.Position = 0;
-        var fileName = $"team-timesheet-{normalizedFrom:yyyyMMdd}-{normalizedTo:yyyyMMdd}.xlsx";
+        var filePrefix = CanViewAllMembers ? "team-timesheet" : "my-timesheet";
+        var fileName = $"{filePrefix}-{normalizedFrom:yyyyMMdd}-{normalizedTo:yyyyMMdd}.xlsx";
         return File(stream.ToArray(), ExcelMime, fileName);
     }
 
@@ -262,7 +274,7 @@ public class TeamModel : PageModel
         var query = new Dictionary<string, string?>
         {
             ["weekStart"] = weekStart.ToString("yyyy-MM-dd"),
-            ["memberUserId"] = MemberUserId?.ToString(),
+            ["memberUserId"] = CanViewAllMembers ? MemberUserId?.ToString() : null,
             ["projectId"] = ProjectId?.ToString()
         };
 
@@ -275,9 +287,12 @@ public class TeamModel : PageModel
             : $"/Timesheets/Team?{queryString}";
     }
 
+    private int? ResolveMemberUserId(int actorUserId)
+        => CanViewAllMembers ? MemberUserId : actorUserId;
+
     private int? GetCurrentUserId()
     {
-        var userIdRaw = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var userIdRaw = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         return int.TryParse(userIdRaw, out var userId) && userId > 0 ? userId : null;
     }
 

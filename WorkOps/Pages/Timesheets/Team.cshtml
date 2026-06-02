@@ -2,9 +2,10 @@
 @model WorkOps.Pages.Timesheets.TeamModel
 @using WorkOps.Models
 @{
-    ViewData["Title"] = "Team timesheets";
-    ViewData["LeftNav"] = "teamTimesheet";
+    ViewData["Title"] = Model.PageHeading;
+    ViewData["LeftNav"] = "timesheet";
     var pageData = Model.PageData;
+    var addTimesheetDate = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
     var prevWeekStart = pageData.WeekStart.AddDays(-7);
     var nextWeekStart = pageData.WeekStart.AddDays(7);
     var currentWeekStart = DateTime.UtcNow.Date.AddDays(-(((int)DateTime.UtcNow.Date.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7));
@@ -15,14 +16,14 @@
     <div class="breadcrumbs-row">
         <span>Workspace</span>
         <span>/</span>
-        <span>Team timesheets</span>
+        <span>@Model.PageHeading</span>
     </div>
 
     <div class="create-layout">
         <div class="create-form-card team-week-card">
             <div class="team-week-top">
                 <div>
-                    <h1>Team timesheet</h1>
+                    <h1>@Model.PageHeading</h1>
                     <p class="page-muted mb-0">
                         @pageData.WeekStart.ToString("MMM d") – @pageData.WeekEnd.ToString("MMM d, yyyy")
                         @if (pageData.Members.Count > 0)
@@ -37,32 +38,45 @@
                         (@string.Join(", ", pageData.Days.Where(d => Model.IsWeekend(d.Date)).Select(d => d.DayLabel)) excluded)
                     </p>
                 </div>
-                <button type="button"
-                        class="WorkOps-button WorkOps-button-secondary team-ts-download-btn"
-                        id="teamTimesheetDownloadBtn">
-                    Download timesheet
-                </button>
+                <div class="team-week-actions">
+                    <button type="button"
+                            class="WorkOps-button WorkOps-button-secondary team-ts-download-btn"
+                            id="teamTimesheetDownloadBtn">
+                        Download Excel
+                    </button>
+                    @if (Model.CanAddTimesheet)
+                    {
+                        <a class="WorkOps-button WorkOps-button-primary team-ts-add-btn"
+                           asp-page="/Timesheets/Index"
+                           asp-route-date="@addTimesheetDate">
+                            Add timesheet
+                        </a>
+                    }
+                </div>
             </div>
 
             <div class="team-week-toolbar">
                 <form method="get" class="team-week-filters">
-                    <div class="team-week-filter">
-                        <label for="MemberUserId">Members</label>
-                        <select id="MemberUserId" name="memberUserId" onchange="this.form.submit()">
-                            <option value="">All</option>
-                            @foreach (var member in pageData.MemberOptions)
-                            {
-                                if (member.Id == pageData.MemberUserId)
+                    @if (Model.CanViewAllMembers)
+                    {
+                        <div class="team-week-filter">
+                            <label for="MemberUserId">Members</label>
+                            <select id="MemberUserId" name="memberUserId" onchange="this.form.submit()">
+                                <option value="">All</option>
+                                @foreach (var member in pageData.MemberOptions)
                                 {
-                                    <option value="@member.Id" selected="selected">@member.Label</option>
+                                    if (member.Id == pageData.MemberUserId)
+                                    {
+                                        <option value="@member.Id" selected="selected">@member.Label</option>
+                                    }
+                                    else
+                                    {
+                                        <option value="@member.Id">@member.Label</option>
+                                    }
                                 }
-                                else
-                                {
-                                    <option value="@member.Id">@member.Label</option>
-                                }
-                            }
-                        </select>
-                    </div>
+                            </select>
+                        </div>
+                    }
                     <div class="team-week-filter">
                         <label for="ProjectId">Project</label>
                         <select id="ProjectId" name="projectId" onchange="this.form.submit()">
@@ -106,7 +120,7 @@
 
             @if (pageData.Members.Count == 0)
             {
-                <p class="page-muted team-week-empty">No team timesheet entries match these filters.</p>
+                <p class="page-muted team-week-empty">No timesheet entries match these filters.</p>
             }
             else
             {
@@ -114,7 +128,7 @@
                     <table class="team-ts-grid">
                         <thead>
                             <tr>
-                                <th class="team-ts-col-member">This week</th>
+                                <th class="team-ts-col-member">@(Model.CanViewAllMembers ? "This week" : "My week")</th>
                                 @foreach (var day in pageData.Days)
                                 {
                                     <th class="team-ts-col-day@(Model.IsWeekend(day.Date) ? " is-weekend" : string.Empty)">

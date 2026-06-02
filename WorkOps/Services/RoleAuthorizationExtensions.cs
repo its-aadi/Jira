@@ -15,10 +15,10 @@ public static class RoleAuthorizationExtensions
         => user.IsAdmin() || user.HasPermission(PermissionCodes.UsersManage);
 
     public static bool CanManageProjects(this ClaimsPrincipal? user)
-        => user.IsAdmin() || user.HasPermission(PermissionCodes.ProjectsManage);
+        => !user.IsAdmin() && user.HasPermission(PermissionCodes.ProjectsManage);
 
     public static bool CanEditWorkItems(this ClaimsPrincipal? user)
-        => user.IsAdmin() || user.HasPermission(PermissionCodes.WorkItemsEdit);
+        => !user.IsAdmin() && user.HasPermission(PermissionCodes.WorkItemsEdit);
 
     public static bool CanViewReports(this ClaimsPrincipal? user)
         => user.IsAdmin() || user.HasPermission(PermissionCodes.ReportsView);

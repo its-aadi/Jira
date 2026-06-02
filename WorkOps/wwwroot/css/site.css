@@ -2612,7 +2612,17 @@ textarea.input-validation-error {
   margin-bottom: 20px;
 }
 
-.team-ts-download-btn {
+.team-week-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.team-ts-download-btn,
+.team-ts-add-btn {
   flex: 0 0 auto;
   white-space: nowrap;
 }

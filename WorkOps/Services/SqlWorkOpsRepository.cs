@@ -159,8 +159,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await EnsureAuditEventsMergedColumnsAsync(connection);
 
         var http = _httpContextAccessor.HttpContext;
-        var actorUserId = await ResolveOptionalActorUserIdAsync(connection, null);
-
+        var actorUserId = GetActorUserId();
         Guid? correlationId = null;
         if (http is not null && Guid.TryParse(http.TraceIdentifier, out var parsed))
         {
@@ -2784,15 +2783,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         try
         {
-            var actorFallback = await ResolveAuthenticatedUserIdAsync(connection, transaction) ?? 0;
-            var assigneeUserId = await EnsureUserByDisplayNameAsync(
-                connection,
-                transaction,
-                input.Assignee.Trim(),
-                actorFallback > 0 ? actorFallback : null);
-            var actorUserId = actorFallback > 0
-                ? await ResolveActorUserIdAsync(connection, transaction, actorFallback)
-                : assigneeUserId;
+            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim());
+            var actorUserId = GetActorUserId() ?? assigneeUserId;
             var by = (object)actorUserId;
             var parentIssueId = await GetParentIssueIdForChildAsync(connection, transaction, issueId);
             if (parentIssueId.HasValue)
@@ -2868,12 +2860,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         try
         {
-            var authorFallback = await ResolveAuthenticatedUserIdAsync(connection, transaction) ?? 0;
-            var authorUserId = await EnsureUserByDisplayNameAsync(
-                connection,
-                transaction,
-                input.Author.Trim(),
-                authorFallback > 0 ? authorFallback : null);
+            var authorUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Author.Trim());
             var cBy = (object)authorUserId;
 
             const string insertSql = """
@@ -3454,18 +3441,11 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             createdUtc
         };
 
-        try
-        {
-            await _notificationsHubContext.Clients
-                .User(mentionedUserId.ToString())
-                .SendAsync(
-                    "notificationReceived",
-                    notificationPayload);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to send live notification to user {UserId}", mentionedUserId);
-        }
+        await _notificationsHubContext.Clients
+            .User(mentionedUserId.ToString())
+            .SendAsync(
+                "notificationReceived",
+                notificationPayload);
 
         await SendWebPushNotificationAsync(mentionedUserId, notificationPayload);
     }
@@ -4277,7 +4257,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
             MERGE RolePermissions AS trp
             USING (VALUES
-                (N'Admin', N'Users.Manage'), (N'Admin', N'Projects.Manage'), (N'Admin', N'WorkItems.Edit'), (N'Admin', N'Reports.View'),
+                (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
                 (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
                 (N'Contributor', N'WorkItems.Edit')
             ) AS srp(RoleCode, PermissionCode)
@@ -5065,7 +5045,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         }
 
         object actor = DBNull.Value;
-        if (createdByFallback is int fallbackId)
+        if (createdByFallback is int fallbackId and > 0)
         {
             actor = await ResolveActorUserIdAsync(connection, tx, fallbackId);
         }

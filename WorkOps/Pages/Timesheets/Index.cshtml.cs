@@ -35,7 +35,7 @@ public class IndexModel : PageModel
     {
         if (User.IsAdmin())
         {
-            return RedirectToPage("/Dashboard");
+            return RedirectToPage("/Timesheets/Team");
         }
 
         var userId = GetCurrentUserId();
@@ -58,7 +58,7 @@ public class IndexModel : PageModel
     {
         if (User.IsAdmin())
         {
-            return RedirectToPage("/Dashboard");
+            return RedirectToPage("/Timesheets/Team");
         }
 
         var userId = GetCurrentUserId();

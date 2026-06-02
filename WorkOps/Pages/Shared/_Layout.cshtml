@@ -49,10 +49,8 @@
     var canManageProjects = User.CanManageProjects();
     var canEditWorkItems = User.CanEditWorkItems();
     var canManageUsers = User.CanManageUsers();
-    var canViewReports = User.CanViewReports();
     var isAdmin = User.IsAdmin();
-    var showTimesheets = User.Identity?.IsAuthenticated == true && !isAdmin;
-    var showTeamTimesheets = canViewReports;
+    var showTimesheet = User.Identity?.IsAuthenticated == true;
     var sidebarProjects = await Repository.GetProjectsListAsync();
     int? currentProjectId = null;
     if (int.TryParse(ViewContext.RouteData.Values["id"]?.ToString(), out var routeProjectId) && routeProjectId > 0)
@@ -84,10 +82,8 @@
         || pathNoQuery.StartsWith("/admin/users", StringComparison.OrdinalIgnoreCase)
         || pathNoQuery.StartsWith("/admin/onboarding", StringComparison.OrdinalIgnoreCase);
     var isNavTimesheet = leftNav == "timesheet"
-        || pathNoQuery.StartsWith("/Timesheets", StringComparison.OrdinalIgnoreCase)
-            && !pathNoQuery.StartsWith("/Timesheets/Team", StringComparison.OrdinalIgnoreCase);
-    var isNavTeamTimesheet = leftNav == "teamTimesheet"
-        || pathNoQuery.StartsWith("/Timesheets/Team", StringComparison.OrdinalIgnoreCase);
+        || leftNav == "teamTimesheet"
+        || pathNoQuery.StartsWith("/Timesheets", StringComparison.OrdinalIgnoreCase);
     var toastSuccess = TempData[UiToastExtensions.SuccessKey] as string;
     var toastError = TempData[UiToastExtensions.ErrorKey] as string;
     var toastInfo = TempData[UiToastExtensions.InfoKey] as string;
@@ -228,13 +224,9 @@
             {
                 <a class="@(isNavProjectAccess ? "active" : string.Empty)" asp-page="/Projects/Access">Project access</a>
             }
-            @if (showTimesheets)
+            @if (showTimesheet)
             {
-                <a class="@(isNavTimesheet ? "active" : string.Empty)" asp-page="/Timesheets/Index">Daily timesheet</a>
-            }
-            @if (showTeamTimesheets)
-            {
-                <a class="@(isNavTeamTimesheet ? "active" : string.Empty)" asp-page="/Timesheets/Team">Team timesheets</a>
+                <a class="@(isNavTimesheet ? "active" : string.Empty)" asp-page="/Timesheets/Team">Timesheet</a>
             }
             @if (canManageUsers)
             {
