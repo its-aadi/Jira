@@ -106,7 +106,13 @@
 
                     <div class="form-field WorkOps-user-autocomplete-wrap">
                         <label asp-for="Input.Assignee"></label>
-                        <input asp-for="Input.Assignee" class="WorkOps-user-autocomplete" autocomplete="off" data-user-search-endpoint="/api/users/search" />
+                        <input asp-for="Input.Assignee"
+                               class="WorkOps-user-autocomplete"
+                               autocomplete="off"
+                               data-user-search-require-selection="true"
+                               data-user-search-endpoint="/api/projects/{projectId}/assignable-user-names"
+                               data-user-search-project-field="Input_ProjectId"
+                               data-user-search-min="0" />
                         <span asp-validation-for="Input.Assignee" class="text-danger"></span>
                     </div>
 

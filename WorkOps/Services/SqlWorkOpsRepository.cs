@@ -373,7 +373,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             throw new InvalidOperationException("Project key already exists.");
         }
 
-        var leadUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Lead.Trim());
+        var leadUserId = await ResolveUserIdByDisplayNameAsync(connection, null, input.Lead.Trim(), "project lead");
         var by = (object?)GetActorUserId() ?? DBNull.Value;
 
         const string insertSql = """
@@ -477,7 +477,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await connection.OpenAsync();
         await ApplyAuditSessionContextAsync(connection);
 
-        var leadUserId = await EnsureUserByDisplayNameAsync(connection, null, input.Lead.Trim());
+        var leadUserId = await ResolveUserIdByDisplayNameAsync(connection, null, input.Lead.Trim(), "project lead");
         var by = (object?)GetActorUserId() ?? DBNull.Value;
 
         const string sql = """
@@ -2212,6 +2212,73 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return list;
     }
 
+    public async Task<IReadOnlyList<string>> SearchProjectAssignableUserDisplayNamesAsync(int projectId, string? query, int take)
+    {
+        if (projectId <= 0)
+        {
+            return [];
+        }
+
+        if (take < 1)
+        {
+            take = 20;
+        }
+
+        if (take > 100)
+        {
+            take = 100;
+        }
+
+        var assignableIds = await GetProjectAssignableTeamUserIdsAsync(projectId);
+        if (assignableIds.Count == 0)
+        {
+            return [];
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        var q = query?.Trim() ?? string.Empty;
+        if (q.Length > 80)
+        {
+            q = q[..80];
+        }
+
+        var idList = string.Join(',', assignableIds);
+        var sql = $"""
+            SELECT TOP (@Take) LTRIM(RTRIM(CONCAT(FirstName, N' ', LastName))) AS DisplayName
+            FROM Users
+            WHERE IsActive = 1
+              AND Id IN ({idList})
+              AND (
+                    @Q = N''
+                 OR CHARINDEX(LOWER(@Q), LOWER(LTRIM(RTRIM(CONCAT(FirstName, N' ', LastName))))) > 0
+                 OR CHARINDEX(LOWER(@Q), LOWER(Email)) > 0
+              )
+            ORDER BY FirstName, LastName;
+            """;
+
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddWithValue("@Take", take);
+        command.Parameters.AddWithValue("@Q", q);
+
+        var list = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            if (!reader.IsDBNull(0))
+            {
+                var name = reader.GetString(0);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    list.Add(name);
+                }
+            }
+        }
+
+        return list;
+    }
+
     public async Task<IReadOnlyList<LookupItem>> SearchUsersForMentionsAsync(string? query, int take)
     {
         if (take < 1)
@@ -2699,7 +2766,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             var nextNumber = await GetNextIssueNumberAsync(connection, transaction, input.ProjectId);
             var reporterUserId = await ResolveAuthenticatedUserIdAsync(connection, transaction)
                 ?? throw new InvalidOperationException("Could not resolve your account. Sign out and sign in again.");
-            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim(), reporterUserId);
+            var assigneeUserId = await ResolveProjectAssigneeUserIdAsync(connection, transaction, input.ProjectId, input.Assignee.Trim());
             var actor = await ResolveActorUserIdAsync(connection, transaction, reporterUserId);
             var by = (object)actor;
 
@@ -2783,8 +2850,11 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         try
         {
-            var assigneeUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Assignee.Trim());
-            var actorUserId = GetActorUserId() ?? assigneeUserId;
+            var projectId = await GetIssueProjectIdAsync(connection, transaction, issueId)
+                ?? throw new InvalidOperationException("Work item was not found.");
+            var assigneeUserId = await ResolveProjectAssigneeUserIdAsync(connection, transaction, projectId, input.Assignee.Trim());
+            var actorFallback = await ResolveAuthenticatedUserIdAsync(connection, transaction) ?? assigneeUserId;
+            var actorUserId = await ResolveActorUserIdAsync(connection, transaction, actorFallback);
             var by = (object)actorUserId;
             var parentIssueId = await GetParentIssueIdForChildAsync(connection, transaction, issueId);
             if (parentIssueId.HasValue)
@@ -2860,7 +2930,7 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         try
         {
-            var authorUserId = await EnsureUserByDisplayNameAsync(connection, transaction, input.Author.Trim());
+            var authorUserId = await ResolveUserIdByDisplayNameAsync(connection, transaction, input.Author.Trim(), "comment author");
             var cBy = (object)authorUserId;
 
             const string insertSql = """
@@ -5009,83 +5079,79 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         return DeliveryModelExtensions.Kanban;
     }
 
-    private async Task<int> EnsureUserByDisplayNameAsync(
+    private static async Task<int?> TryGetUserIdByDisplayNameAsync(
         SqlConnection connection,
-        SqlTransaction? tx,
-        string displayName,
-        int? createdByFallback = null)
+        SqlTransaction? transaction,
+        string displayName)
     {
         var name = displayName.Trim();
-        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var first = parts.FirstOrDefault() ?? "User";
-        var last = parts.Length > 1 ? string.Join(' ', parts.Skip(1)) : "Member";
-
-        const string selectSql = "SELECT TOP 1 Id FROM Users WHERE FirstName = @FirstName AND LastName = @LastName;";
-        await using var selectCommand = tx is null ? new SqlCommand(selectSql, connection) : new SqlCommand(selectSql, connection, tx);
-        selectCommand.Parameters.AddWithValue("@FirstName", first);
-        selectCommand.Parameters.AddWithValue("@LastName", last);
-        var existing = await selectCommand.ExecuteScalarAsync();
-        if (existing is not null && existing != DBNull.Value)
+        if (string.IsNullOrWhiteSpace(name))
         {
-            return Convert.ToInt32(existing);
+            return null;
         }
 
-        var local = $"{new string(first.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray())}.{new string(last.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray())}";
-        if (string.IsNullOrWhiteSpace(local) || local == ".")
-        {
-            local = $"user{Guid.NewGuid():N}";
-        }
-
-        var email = $"{local}@seed.local";
-        var suffix = 2;
-        while (await EmailExistsAsync(connection, tx, email))
-        {
-            email = $"{local}{suffix}@seed.local";
-            suffix++;
-        }
-
-        object actor = DBNull.Value;
-        if (createdByFallback is int fallbackId and > 0)
-        {
-            actor = await ResolveActorUserIdAsync(connection, tx, fallbackId);
-        }
-        else
-        {
-            var optionalActor = await ResolveOptionalActorUserIdAsync(connection, tx);
-            if (optionalActor is int actorId)
-            {
-                actor = actorId;
-            }
-        }
-
-        const string insertSql = """
-            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, @Actor, NULL);
-            SELECT CAST(SCOPE_IDENTITY() AS INT);
+        const string sql = """
+            SELECT TOP (1) Id
+            FROM Users
+            WHERE IsActive = 1
+              AND LOWER(LTRIM(RTRIM(CONCAT(FirstName, N' ', LastName)))) = LOWER(@DisplayName);
             """;
 
-        await using var insertCommand = tx is null ? new SqlCommand(insertSql, connection) : new SqlCommand(insertSql, connection, tx);
-        insertCommand.Parameters.AddWithValue("@FirstName", first);
-        insertCommand.Parameters.AddWithValue("@LastName", last);
-        insertCommand.Parameters.AddWithValue("@Designation", "Team member");
-        insertCommand.Parameters.AddWithValue("@Email", email);
-        insertCommand.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")));
-        insertCommand.Parameters.AddWithValue("@Role", UserRoles.Contributor);
-        insertCommand.Parameters.AddWithValue("@Actor", actor);
-        var newId = Convert.ToInt32(await insertCommand.ExecuteScalarAsync());
-
-        const string selfSql = "UPDATE Users SET CreatedBy = Id WHERE Id = @Id AND CreatedBy IS NULL;";
-        await using var selfCmd = tx is null ? new SqlCommand(selfSql, connection) : new SqlCommand(selfSql, connection, tx);
-        selfCmd.Parameters.AddWithValue("@Id", newId);
-        await selfCmd.ExecuteNonQueryAsync();
-        return newId;
+        await using var command = transaction is null
+            ? new SqlCommand(sql, connection)
+            : new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@DisplayName", name);
+        var result = await command.ExecuteScalarAsync();
+        return result is null or DBNull ? null : Convert.ToInt32(result);
     }
 
-    private static async Task<bool> EmailExistsAsync(SqlConnection connection, SqlTransaction? tx, string email)
+    private static async Task<int> ResolveUserIdByDisplayNameAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        string displayName,
+        string fieldLabel)
     {
-        const string sql = "SELECT COUNT(*) FROM Users WHERE Email = @Email;";
-        await using var command = tx is null ? new SqlCommand(sql, connection) : new SqlCommand(sql, connection, tx);
-        command.Parameters.AddWithValue("@Email", email);
-        return Convert.ToInt32(await command.ExecuteScalarAsync()) > 0;
+        var userId = await TryGetUserIdByDisplayNameAsync(connection, transaction, displayName);
+        if (userId is int id && id > 0)
+        {
+            return id;
+        }
+
+        throw new InvalidOperationException(
+            $"No user found for {fieldLabel} \"{displayName.Trim()}\". Choose a name from the suggestions.");
+    }
+
+    private async Task<int> ResolveProjectAssigneeUserIdAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        int projectId,
+        string displayName)
+    {
+        var userId = await TryGetUserIdByDisplayNameAsync(connection, transaction, displayName);
+        if (userId is not int id || id <= 0)
+        {
+            throw new InvalidOperationException(
+                $"No user found for assignee \"{displayName.Trim()}\". Choose a name from the suggestions.");
+        }
+
+        var allowed = await GetProjectAssignableTeamUserIdsAsync(projectId);
+        if (!allowed.Contains(id))
+        {
+            throw new InvalidOperationException(
+                $"\"{displayName.Trim()}\" is not an assignable member of this project. Choose someone from the suggestions.");
+        }
+
+        return id;
+    }
+
+    private static async Task<int?> GetIssueProjectIdAsync(SqlConnection connection, SqlTransaction? transaction, int issueId)
+    {
+        const string sql = "SELECT ProjectId FROM Issues WHERE Id = @Id;";
+        await using var command = transaction is null
+            ? new SqlCommand(sql, connection)
+            : new SqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@Id", issueId);
+        var result = await command.ExecuteScalarAsync();
+        return result is null or DBNull ? null : Convert.ToInt32(result);
     }
 }

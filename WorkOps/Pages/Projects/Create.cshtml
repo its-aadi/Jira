@@ -28,7 +28,12 @@
 
                     <div class="form-field WorkOps-user-autocomplete-wrap">
                         <label asp-for="Input.Lead"></label>
-                        <input asp-for="Input.Lead" class="WorkOps-user-autocomplete" autocomplete="off" data-user-search-endpoint="/api/users/search" />
+                        <input asp-for="Input.Lead"
+                               class="WorkOps-user-autocomplete"
+                               autocomplete="off"
+                               data-user-search-require-selection="true"
+                               data-user-search-endpoint="/api/users/search"
+                               data-user-search-min="0" />
                         <span asp-validation-for="Input.Lead" class="text-danger"></span>
                     </div>
 

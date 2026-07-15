@@ -194,6 +194,10 @@ app.MapGet("/api/users/search", async (string? q, IWorkOpsRepository repository)
     Results.Json(await repository.SearchUserDisplayNamesAsync(q, 20)))
     .RequireAuthorization();
 
+app.MapGet("/api/projects/{projectId:int}/assignable-user-names", async (int projectId, string? q, IWorkOpsRepository repository) =>
+    Results.Json(await repository.SearchProjectAssignableUserDisplayNamesAsync(projectId, q, 20)))
+    .RequireAuthorization();
+
 app.MapGet("/api/users/mention-search", async (string? q, IWorkOpsRepository repository) =>
     Results.Json((await repository.SearchUsersForMentionsAsync(q, 20))
         .Select(x => new { id = x.Id, label = x.Label })))

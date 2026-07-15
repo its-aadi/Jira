@@ -101,7 +101,12 @@ else
                             </div>
                             <div class="form-field WorkOps-user-autocomplete-wrap">
                                 <label asp-for="Edit.Assignee"></label>
-                                <input asp-for="Edit.Assignee" class="WorkOps-user-autocomplete" autocomplete="off" data-user-search-endpoint="/api/users/search" />
+                                <input asp-for="Edit.Assignee"
+                                       class="WorkOps-user-autocomplete"
+                                       autocomplete="off"
+                                       data-user-search-require-selection="true"
+                                       data-user-search-endpoint="/api/projects/@Model.Issue.ProjectId/assignable-user-names"
+                                       data-user-search-min="0" />
                                 <span asp-validation-for="Edit.Assignee" class="text-danger"></span>
                             </div>
                             <div class="form-field">

@@ -68,6 +68,9 @@ public interface IWorkOpsRepository
 
     /// <summary>Active users whose display name or email contains the query (case-insensitive), ordered by name.</summary>
     Task<IReadOnlyList<string>> SearchUserDisplayNamesAsync(string? query, int take);
+
+    /// <summary>Assignable project members whose display name matches the query (for assignee autocomplete).</summary>
+    Task<IReadOnlyList<string>> SearchProjectAssignableUserDisplayNamesAsync(int projectId, string? query, int take);
     Task<IReadOnlyList<LookupItem>> SearchUsersForMentionsAsync(string? query, int take);
 
     Task<Guid> CreateUserSessionAsync(int userId, string refreshTokenHash, string? userAgent, string? ip);
