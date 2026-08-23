@@ -2,11 +2,65 @@ using System.ComponentModel.DataAnnotations;
 
 namespace WorkOps.Models;
 
+public enum DashboardPersona
+{
+    Admin,
+    ProjectAdmin,
+    Contributor,
+    Reader
+}
+
 public sealed class WorkspaceDashboard
 {
     public int TotalIssues { get; init; }
     public List<ProjectSummary> Projects { get; init; } = [];
     public List<BoardColumn> Columns { get; init; } = [];
+    public WorkspaceDashboardKpis Kpis { get; init; } = new();
+}
+
+public sealed class WorkspaceDashboardKpis
+{
+    public int ProjectCount { get; init; }
+    public int TotalIssues { get; init; }
+    public int OpenIssues { get; init; }
+    public int DoneIssues { get; init; }
+    public IReadOnlyList<NamedCount> StatusCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> PriorityCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> IssueTypeCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> ProjectShareCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> AssigneeOpenCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> ActivityByWeek { get; init; } = [];
+    public IReadOnlyList<ProjectIssueBreakdown> ProjectBreakdowns { get; init; } = [];
+
+    public int AssignedToMeOpen { get; init; }
+    public int AssignedToMeDone { get; init; }
+    public int DueSoonCount { get; init; }
+    public int OverdueCount { get; init; }
+    public IReadOnlyList<NamedCount> MyStatusCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> MyPriorityCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> MyIssueTypeCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> MyProjectCounts { get; init; } = [];
+    public IReadOnlyList<NamedCount> MyDueBreakdown { get; init; } = [];
+    public IReadOnlyList<NamedCount> MyActivityByWeek { get; init; } = [];
+    public IReadOnlyList<IssueSummary> RecentMyIssues { get; init; } = [];
+
+    public int ActiveUserCount { get; init; }
+    public int InactiveUserCount { get; init; }
+    public IReadOnlyList<NamedCount> UsersByRole { get; init; } = [];
+}
+
+public sealed class NamedCount
+{
+    public string Name { get; init; } = string.Empty;
+    public int Count { get; init; }
+}
+
+public sealed class ProjectIssueBreakdown
+{
+    public string ProjectKey { get; init; } = string.Empty;
+    public string ProjectName { get; init; } = string.Empty;
+    public int OpenCount { get; init; }
+    public int DoneCount { get; init; }
 }
 
 public sealed class ProjectSummary
@@ -59,6 +113,8 @@ public sealed class IssueSummary
     public string IssueType { get; init; } = string.Empty;
     public string Assignee { get; init; } = string.Empty;
     public int AssigneeUserId { get; init; }
+    public DateTime? StartDate { get; init; }
+    public DateTime? EndDate { get; init; }
     public DateTime UpdatedUtc { get; init; }
     public string PriorityLabel => IssuePriorityExtensions.ToLabel(Priority);
     public string PriorityCssClass => IssuePriorityExtensions.ToCssToken(Priority);
@@ -890,4 +946,215 @@ public static class DeliveryModelExtensions
         IssueStatusExtensions.Done => 3,
         _ => 0
     };
+}
+
+public sealed class AuditEventSummary
+{
+    public long Id { get; init; }
+    public string ActionType { get; init; } = string.Empty;
+    public string? ActorName { get; init; }
+    public string Description { get; init; } = string.Empty;
+    public string? FieldName { get; init; }
+    public string? OldValue { get; init; }
+    public string? NewValue { get; init; }
+    public DateTime CreatedUtc { get; init; }
+}
+
+public sealed class SprintSummary
+{
+    public int Id { get; init; }
+    public int ProjectId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string Goal { get; init; } = string.Empty;
+    public DateTime StartDate { get; init; }
+    public DateTime EndDate { get; init; }
+    public string Status { get; init; } = SprintStatusExtensions.Planned;
+    public int IssueCount { get; init; }
+    public int TotalStoryPoints { get; init; }
+}
+
+public static class SprintStatusExtensions
+{
+    public const string Planned = "Planned";
+    public const string Active = "Active";
+    public const string Closed = "Closed";
+    public static IReadOnlyList<string> AllTokens { get; } = [Planned, Active, Closed];
+}
+
+public sealed class SprintCreateInput
+{
+    public int ProjectId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Goal { get; set; } = string.Empty;
+    public DateTime StartDate { get; set; }
+    public DateTime EndDate { get; set; }
+}
+
+public sealed class BurndownPoint
+{
+    public DateTime Date { get; init; }
+    public int RemainingPoints { get; init; }
+    public int RemainingIssues { get; init; }
+}
+
+public sealed class VelocityPoint
+{
+    public string SprintName { get; init; } = string.Empty;
+    public int CompletedPoints { get; init; }
+}
+
+public sealed class IssueLinkRef
+{
+    public int Id { get; init; }
+    public int SourceIssueId { get; init; }
+    public int TargetIssueId { get; init; }
+    public string LinkType { get; init; } = string.Empty;
+    public string TargetIssueKey { get; init; } = string.Empty;
+    public string TargetTitle { get; init; } = string.Empty;
+}
+
+public static class IssueLinkTypes
+{
+    public const string Blocks = "Blocks";
+    public const string IsBlockedBy = "IsBlockedBy";
+    public const string RelatesTo = "RelatesTo";
+    public const string Duplicates = "Duplicates";
+    public static IReadOnlyList<string> AllTokens { get; } = [Blocks, IsBlockedBy, RelatesTo, Duplicates];
+}
+
+public sealed class LabelItem
+{
+    public int Id { get; init; }
+    public int ProjectId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string Color { get; init; } = "#6B778C";
+}
+
+public sealed class ComponentItem
+{
+    public int Id { get; init; }
+    public int ProjectId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+}
+
+public sealed class VersionItem
+{
+    public int Id { get; init; }
+    public int ProjectId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public DateTime? ReleaseDate { get; init; }
+    public bool IsReleased { get; init; }
+}
+
+public sealed class SavedFilter
+{
+    public int Id { get; init; }
+    public int UserId { get; init; }
+    public int? ProjectId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string FilterJson { get; init; } = string.Empty;
+}
+
+public sealed class GlobalSearchResult
+{
+    public int Id { get; init; }
+    public string IssueKey { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string ProjectKey { get; init; } = string.Empty;
+    public string Status { get; init; } = string.Empty;
+    public string IssueType { get; init; } = string.Empty;
+    public string Assignee { get; init; } = string.Empty;
+}
+
+public sealed class PagedGlobalSearchResult
+{
+    public int TotalCount { get; init; }
+    public IReadOnlyList<GlobalSearchResult> Items { get; init; } = [];
+}
+
+public sealed class BulkUpdateInput
+{
+    public IReadOnlyList<int> IssueIds { get; init; } = [];
+    public string? Status { get; init; }
+    public string? Assignee { get; init; }
+    public int? SprintId { get; init; }
+    public int? LabelId { get; init; }
+}
+
+public sealed class ProjectIntegration
+{
+    public int Id { get; init; }
+    public int ProjectId { get; init; }
+    public string Provider { get; init; } = string.Empty;
+    public string RepoFullName { get; init; } = string.Empty;
+    public string? WebhookSecret { get; init; }
+    public bool IsConnected { get; init; }
+}
+
+public sealed class IssueExternalLink
+{
+    public int Id { get; init; }
+    public int IssueId { get; init; }
+    public string Provider { get; init; } = string.Empty;
+    public string ExternalType { get; init; } = string.Empty;
+    public string ExternalUrl { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+}
+
+public sealed class IssueBuildStatus
+{
+    public int Id { get; init; }
+    public int IssueId { get; init; }
+    public string Pipeline { get; init; } = string.Empty;
+    public string Status { get; init; } = string.Empty;
+    public string Url { get; init; } = string.Empty;
+    public DateTime UpdatedUtc { get; init; }
+}
+
+public sealed class WebhookSubscription
+{
+    public int Id { get; init; }
+    public int? ProjectId { get; init; }
+    public string EventType { get; init; } = string.Empty;
+    public string TargetUrl { get; init; } = string.Empty;
+    public string Secret { get; init; } = string.Empty;
+    public bool IsActive { get; init; }
+}
+
+public sealed class ApiKeyRecord
+{
+    public int Id { get; init; }
+    public int UserId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string KeyHash { get; init; } = string.Empty;
+    public DateTime CreatedUtc { get; init; }
+}
+
+public sealed class IssueEditLockInfo
+{
+    public int IssueId { get; init; }
+    public string FieldName { get; init; } = string.Empty;
+    public int UserId { get; init; }
+    public string UserDisplayName { get; init; } = string.Empty;
+    public DateTime ExpiresUtc { get; init; }
+}
+
+public sealed class AutomationRule
+{
+    public int Id { get; init; }
+    public int ProjectId { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string TriggerType { get; init; } = string.Empty;
+    public string ConditionsJson { get; init; } = "{}";
+    public string ActionsJson { get; init; } = "{}";
+    public bool IsActive { get; init; }
+}
+
+public sealed class PasswordResetToken
+{
+    public int Id { get; init; }
+    public int UserId { get; init; }
+    public string TokenHash { get; init; } = string.Empty;
+    public DateTime ExpiresUtc { get; init; }
 }

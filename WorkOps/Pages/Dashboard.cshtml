@@ -1,11 +1,13 @@
 @page
 @model DashboardModel
+@using WorkOps.Models
 @using WorkOps.Services
 @{
     ViewData["Title"] = "Workspace";
     ViewData["LeftNav"] = "kanban";
     var canManageProjects = User.CanManageProjects();
     var canEditWorkItems = User.CanEditWorkItems();
+    var kpis = Model.Kpis;
 }
 
 <section class="board-page dashboard-page">
@@ -18,6 +20,7 @@
     <header class="board-header">
         <div>
             <h1>Workspace dashboard</h1>
+            <p class="dashboard-subtitle">Live snapshot of your workspace — hover charts for details</p>
         </div>
         @if (canEditWorkItems)
         {
@@ -31,70 +34,230 @@
         }
     </header>
 
-    <form method="get" class="filters-bar dashboard-filters">
-        <div class="search-box">
-            <span class="search-icon">⌕</span>
-            <input asp-for="Search" placeholder="Search issues" />
-        </div>
-
-        <select asp-for="Status" class="dashboard-status-select">
-            <option value="">All statuses</option>
-            @foreach (var s in Model.StatusFilterOptions)
-            {
-                <option value="@s">@Model.FormatStatus(s)</option>
-            }
-        </select>
-
-        <button type="submit" class="WorkOps-button WorkOps-button-primary">Apply</button>
-        @if (!string.IsNullOrWhiteSpace(Model.Search) || !string.IsNullOrWhiteSpace(Model.Status))
-        {
-            <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Clear</a>
-        }
-    </form>
-
     <div class="dashboard-metrics">
-        <div class="dashboard-metric">
-            <span class="dashboard-metric-label">Total issues</span>
-            <span class="dashboard-metric-value">@Model.Workspace.TotalIssues</span>
-        </div>
-        @foreach (var column in Model.Workspace.Columns)
+        @if (Model.Persona == DashboardPersona.Admin)
         {
-            <div class="dashboard-metric">
-                <span class="dashboard-metric-label">@Model.FormatStatus(column.Status)</span>
-                <span class="dashboard-metric-value">@column.Issues.Count</span>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Active users</span>
+                <span class="dashboard-metric-value" data-count="@kpis.ActiveUserCount">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Inactive users</span>
+                <span class="dashboard-metric-value" data-count="@kpis.InactiveUserCount">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Projects</span>
+                <span class="dashboard-metric-value" data-count="@kpis.ProjectCount">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Open issues</span>
+                <span class="dashboard-metric-value" data-count="@kpis.OpenIssues">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Done issues</span>
+                <span class="dashboard-metric-value" data-count="@kpis.DoneIssues">0</span>
+            </div>
+        }
+        else if (Model.Persona == DashboardPersona.ProjectAdmin || Model.Persona == DashboardPersona.Reader)
+        {
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Projects</span>
+                <span class="dashboard-metric-value" data-count="@kpis.ProjectCount">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Open issues</span>
+                <span class="dashboard-metric-value" data-count="@kpis.OpenIssues">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Done issues</span>
+                <span class="dashboard-metric-value" data-count="@kpis.DoneIssues">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Total issues</span>
+                <span class="dashboard-metric-value" data-count="@kpis.TotalIssues">0</span>
+            </div>
+        }
+        else
+        {
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Projects</span>
+                <span class="dashboard-metric-value" data-count="@kpis.ProjectCount">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Assigned to me</span>
+                <span class="dashboard-metric-value" data-count="@kpis.AssignedToMeOpen">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Due soon</span>
+                <span class="dashboard-metric-value" data-count="@kpis.DueSoonCount">0</span>
+                <span class="dashboard-metric-hint">Next 7 days</span>
+            </div>
+            <div class="dashboard-metric dashboard-metric--alert" tabindex="0">
+                <span class="dashboard-metric-label">Overdue</span>
+                <span class="dashboard-metric-value" data-count="@kpis.OverdueCount">0</span>
             </div>
         }
     </div>
 
-    <div class="section-title dashboard-section-title">Issues by status</div>
-    <div class="board-columns dashboard-board-columns">
-        @foreach (var column in Model.Workspace.Columns)
-        {
-            <section class="WorkOps-list">
-                <header class="WorkOps-list-header">
-                    <span>@Model.FormatStatus(column.Status)</span>
-                    <span>@column.Issues.Count</span>
-                </header>
-                <div class="WorkOps-list-body" data-drop-status="@column.Status">
-                    @foreach (var issue in column.Issues)
+    @if (Model.Persona == DashboardPersona.Admin)
+    {
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Users by role", "Hover for share %", "chart-users-by-role", "Users by role chart", kpis.UsersByRole.Count > 0, "", "No active users to display."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Open vs done", "Hover for share %", "chart-open-done", "Open versus done chart", kpis.TotalIssues > 0, "dashboard-chart-wrap--doughnut", "No issues in your projects yet."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by status", "Hover for details", "chart-status", "Issues by status chart", kpis.StatusCounts.Count > 0, "", "No issues to display."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by priority", "Hover for share %", "chart-priority", "Issues by priority chart", kpis.PriorityCounts.Count > 0, "", "No issues to display."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by type", "Epic · story · task · bug", "chart-issue-type", "Issues by type chart", kpis.IssueTypeCounts.Count > 0, "dashboard-chart-wrap--doughnut", "No issues to display."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by project", "Share of total", "chart-project-share", "Issues by project chart", kpis.ProjectShareCounts.Count > 0, "dashboard-chart-wrap--doughnut", "No project data yet."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Open issues by assignee", "Top contributors", "chart-assignee-open", "Open issues by assignee chart", kpis.AssigneeOpenCounts.Count > 0, "dashboard-chart-wrap--tall", "No open assigned issues."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Update activity", "Last 6 weeks", "chart-activity", "Issue update activity chart", kpis.ActivityByWeek.Any(x => x.Count > 0), "", "No recent activity."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--one">
+            @await Html.PartialAsync("_DashboardChartCard", ("Open / done by project", "Top projects · stacked", "chart-projects", "Open and done by project chart", kpis.ProjectBreakdowns.Count > 0, "dashboard-chart-wrap--tall", "No project issue data yet."))
+        </div>
+    }
+    else if (Model.Persona == DashboardPersona.ProjectAdmin || Model.Persona == DashboardPersona.Reader)
+    {
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Open vs done", "Hover for share %", "chart-open-done", "Open versus done chart", kpis.TotalIssues > 0, "dashboard-chart-wrap--doughnut", "No issues in your projects yet."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by status", "Hover for details", "chart-status", "Issues by status chart", kpis.StatusCounts.Count > 0, "", "No issues to display."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by priority", "Hover for share %", "chart-priority", "Issues by priority chart", kpis.PriorityCounts.Count > 0, "", "No issues to display."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by type", "Epic · story · task · bug", "chart-issue-type", "Issues by type chart", kpis.IssueTypeCounts.Count > 0, "dashboard-chart-wrap--doughnut", "No issues to display."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Issues by project", "Share of total", "chart-project-share", "Issues by project chart", kpis.ProjectShareCounts.Count > 0, "dashboard-chart-wrap--doughnut", "No project data yet."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Open issues by assignee", "Top contributors", "chart-assignee-open", "Open issues by assignee chart", kpis.AssigneeOpenCounts.Count > 0, "dashboard-chart-wrap--tall", "No open assigned issues."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Update activity", "Last 6 weeks", "chart-activity", "Issue update activity chart", kpis.ActivityByWeek.Any(x => x.Count > 0), "", "No recent activity."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Open / done by project", "Top projects · stacked", "chart-projects", "Open and done by project chart", kpis.ProjectBreakdowns.Count > 0, "dashboard-chart-wrap--tall", "No project issue data yet."))
+        </div>
+    }
+    else
+    {
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("My issues by status", "Hover for details", "chart-my-status", "My issues by status chart", kpis.MyStatusCounts.Count > 0, "", "No assigned issues yet."))
+            @await Html.PartialAsync("_DashboardChartCard", ("My issues by priority", "Hover for share %", "chart-my-priority", "My issues by priority chart", kpis.MyPriorityCounts.Count > 0, "", "No assigned issues yet."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("My open vs done", "Assigned work", "chart-my-open-done", "My open versus done chart", kpis.AssignedToMeOpen + kpis.AssignedToMeDone > 0, "dashboard-chart-wrap--doughnut", "No assigned issues yet."))
+            @await Html.PartialAsync("_DashboardChartCard", ("My issues by type", "Epic · story · task · bug", "chart-my-issue-type", "My issues by type chart", kpis.MyIssueTypeCounts.Count > 0, "dashboard-chart-wrap--doughnut", "No assigned issues yet."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Due date breakdown", "Open items only", "chart-my-due", "Due date breakdown chart", kpis.MyDueBreakdown.Count > 0, "dashboard-chart-wrap--doughnut", "No open assigned issues."))
+            @await Html.PartialAsync("_DashboardChartCard", ("My issues by project", "Where you contribute", "chart-my-project", "My issues by project chart", kpis.MyProjectCounts.Count > 0, "dashboard-chart-wrap--tall", "No assigned issues yet."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--one">
+            @await Html.PartialAsync("_DashboardChartCard", ("My update activity", "Last 6 weeks", "chart-my-activity", "My issue update activity chart", kpis.MyActivityByWeek.Any(x => x.Count > 0), "", "No recent activity on your issues."))
+        </div>
+        <div class="dashboard-chart-card dashboard-recent-card">
+            <div class="dashboard-chart-card-head">
+                <h2 class="dashboard-section-title">Recently updated</h2>
+                <span class="dashboard-chart-hint">Your last 5 issues</span>
+            </div>
+            @if (kpis.RecentMyIssues.Count == 0)
+            {
+                <p class="dashboard-empty">No assigned issues yet.</p>
+            }
+            else
+            {
+                <ul class="dashboard-recent-list">
+                    @foreach (var issue in kpis.RecentMyIssues)
                     {
-                        <a class="WorkOps-issue-card" asp-page="/Issues/Details" asp-route-id="@issue.Id">
-                            <p class="WorkOps-issue-title">@issue.Title</p>
-                            <p class="WorkOps-issue-project-key">@issue.ProjectKey</p>
-                            <div class="WorkOps-issue-footer">
-                                <div class="WorkOps-issue-icons">
-                                    <span class="issue-priority @issue.PriorityCssClass">@Model.GetPriorityGlyph(issue)</span>
-                                </div>
-                                <span class="mini-avatar" title="@issue.Assignee">@Model.GetInitials(issue.Assignee)</span>
-                            </div>
-                        </a>
+                        <li>
+                            <a asp-page="/Issues/Details" asp-route-id="@issue.Id">@issue.IssueKey</a>
+                            <span class="dashboard-recent-title">@issue.Title</span>
+                            <span class="dashboard-recent-meta">
+                                <span class="dashboard-status-pill">@Model.FormatStatus(issue.Status)</span>
+                                <span>@issue.UpdatedUtc.ToLocalTime().ToString("g")</span>
+                            </span>
+                        </li>
                     }
-                    @if (column.Issues.Count == 0)
-                    {
-                        <div class="WorkOps-empty">No issues</div>
-                    }
-                </div>
-            </section>
-        }
-    </div>
+                </ul>
+            }
+        </div>
+    }
 </section>
+
+@section Scripts {
+    @if (Model.Persona == DashboardPersona.Admin || Model.Persona == DashboardPersona.ProjectAdmin || Model.Persona == DashboardPersona.Reader)
+    {
+        @if (kpis.UsersByRole.Count > 0)
+        {
+            <script type="application/json" id="dash-data-users-by-role">@Html.Raw(Model.UsersByRoleChartJson)</script>
+        }
+        @if (kpis.TotalIssues > 0)
+        {
+            <script type="application/json" id="dash-data-open-done">@Html.Raw(Model.OpenDoneChartJson)</script>
+        }
+        @if (kpis.StatusCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-status">@Html.Raw(Model.StatusChartJson)</script>
+        }
+        @if (kpis.PriorityCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-priority">@Html.Raw(Model.PriorityChartJson)</script>
+        }
+        @if (kpis.IssueTypeCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-issue-type">@Html.Raw(Model.IssueTypeChartJson)</script>
+        }
+        @if (kpis.ProjectShareCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-project-share">@Html.Raw(Model.ProjectShareChartJson)</script>
+        }
+        @if (kpis.AssigneeOpenCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-assignee-open">@Html.Raw(Model.AssigneeOpenChartJson)</script>
+        }
+        @if (kpis.ActivityByWeek.Any(x => x.Count > 0))
+        {
+            <script type="application/json" id="dash-data-activity">@Html.Raw(Model.ActivityChartJson)</script>
+        }
+        @if (kpis.ProjectBreakdowns.Count > 0)
+        {
+            <script type="application/json" id="dash-data-projects">@Html.Raw(Model.ProjectBreakdownChartJson)</script>
+        }
+    }
+    else
+    {
+        @if (kpis.MyStatusCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-my-status">@Html.Raw(Model.MyStatusChartJson)</script>
+        }
+        @if (kpis.MyPriorityCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-my-priority">@Html.Raw(Model.MyPriorityChartJson)</script>
+        }
+        @if (kpis.AssignedToMeOpen + kpis.AssignedToMeDone > 0)
+        {
+            <script type="application/json" id="dash-data-my-open-done">@Html.Raw(Model.MyOpenDoneChartJson)</script>
+        }
+        @if (kpis.MyIssueTypeCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-my-issue-type">@Html.Raw(Model.MyIssueTypeChartJson)</script>
+        }
+        @if (kpis.MyDueBreakdown.Count > 0)
+        {
+            <script type="application/json" id="dash-data-my-due">@Html.Raw(Model.MyDueChartJson)</script>
+        }
+        @if (kpis.MyProjectCounts.Count > 0)
+        {
+            <script type="application/json" id="dash-data-my-project">@Html.Raw(Model.MyProjectChartJson)</script>
+        }
+        @if (kpis.MyActivityByWeek.Any(x => x.Count > 0))
+        {
+            <script type="application/json" id="dash-data-my-activity">@Html.Raw(Model.MyActivityChartJson)</script>
+        }
+    }
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script src="~/js/dashboard.js" asp-append-version="true"></script>
+}

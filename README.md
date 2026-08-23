@@ -7,10 +7,10 @@ A self-hosted, WorkOps-style work tracking app: projects, issues (with hierarchy
 | Area | Technology |
 |------|------------|
 | Runtime | .NET 9 |
-| Web | ASP.NET Core Razor Pages |
+| Web | ASP.NET Core Razor Pages + SignalR |
 | Data | Microsoft.Data.SqlClient → SQL Server |
 | Auth | JWT Bearer + cookies (BCrypt password hashing) |
-| Extras | ClosedXML (spreadsheet export where used) |
+| Extras | ClosedXML (spreadsheet export), WebPush, SMTP email |
 
 ## Prerequisites
 
@@ -22,73 +22,154 @@ A self-hosted, WorkOps-style work tracking app: projects, issues (with hierarchy
 
 ### Connection string
 
-Set `ConnectionStrings:DefaultConnection` in `WorkOps/appsettings.json` (or override with environment variables / user secrets). The app must be able to create the database if it does not exist and then apply schema and seed data on startup (see [Database](#database)).
+Set `ConnectionStrings:DefaultConnection` in `WorkOps/appsettings.json` (or override with environment variables / user secrets). The app must be able to create the database if it does not exist and then apply schema and seed data on startup.
 
-Example shape (adjust server name and auth mode):
+**Local development (Visual Studio / `dotnet run`):** `WorkOps/appsettings.Development.json` overrides the connection to **SQL Server LocalDB** so you do not need the remote server in `appsettings.json`:
 
 ```json
 "ConnectionStrings": {
-  "DefaultConnection": "Data Source=YOUR_SERVER;Initial Catalog=WorkOpsDb;Integrated Security=True;Encrypt=True;TrustServerCertificate=True"
+  "DefaultConnection": "Data Source=(localdb)\\MSSQLLocalDB;Initial Catalog=WorkOpsDb;Integrated Security=True;Encrypt=True;TrustServerCertificate=True"
 }
 ```
 
-For SQL authentication, use `User ID` and `Password` instead of `Integrated Security`, and follow your security policy for secrets (prefer [User Secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets) or environment variables, not committed files).
+On first run the app creates `WorkOpsDb`, applies schema, and seeds the admin user (`admin@contecglobal.com` / `Test@123`).
+
+Optional helper (Windows):
+
+```powershell
+cd WorkOps
+.\scripts\setup-localdb.ps1
+```
+
+Production or shared SQL Server: keep your server connection in `appsettings.json` only; Development overrides it automatically when `ASPNETCORE_ENVIRONMENT=Development`.
 
 ### JWT signing key
 
-`Program.cs` requires `Jwt:SigningKey` to be at least **32 bytes** in UTF-8. Set it in configuration or override with the environment variable:
+`Program.cs` requires `Jwt:SigningKey` to be at least **32 bytes** in UTF-8. Set via environment variable `JWT__SIGNINGKEY`.
 
-`JWT__SIGNINGKEY` (on Windows you can set `JWT__SIGNINGKEY` in the environment; double underscores map to nested `Jwt:SigningKey`).
+### Web Push (VAPID)
 
-Other JWT options (`Issuer`, `Audience`, token lifetimes) live under the `Jwt` section in `appsettings.json`. Replace any sample signing key with a long random value for non-local use.
+Web Push is **opt-in**. It only runs when `WebPush:Enabled` is `true` **and** VAPID keys are set.
+
+```json
+"WebPush": {
+  "Enabled": true,
+  "Subject": "mailto:admin@workops.local",
+  "PublicKey": "...",
+  "PrivateKey": "..."
+}
+```
+
+Environment variables (double underscore):
+
+- `WEBPUSH__ENABLED=true`
+- `WEBPUSH__PUBLICKEY`
+- `WEBPUSH__PRIVATEKEY`
+
+**Local setup:** VAPID keys live in `WorkOps/appsettings.json` under `WebPush`. Set `WebPush:Enabled` to `true` to activate (already enabled when keys are present).
+
+Environment variable overrides (optional): `WEBPUSH__ENABLED`, `WEBPUSH__PUBLICKEY`, `WEBPUSH__PRIVATEKEY`
+
+### Email (SMTP)
+
+Email is **opt-in**. Outbound mail is bypassed unless `Email:Enabled` is `true` **and** SMTP host/from address are configured.
+
+```json
+"Email": {
+  "Enabled": true,
+  "Host": "smtp.example.com",
+  "Port": 587,
+  "UseSsl": true,
+  "Username": "user",
+  "Password": "secret",
+  "FromAddress": "noreply@example.com",
+  "FromName": "WorkOps"
+}
+```
+
+Configure SMTP and GitHub OAuth in `WorkOps/appsettings.json`. Set `Email:Enabled` or `GitHub:Enabled` to `true` when ready; integrations are bypassed while disabled.
+
+Health check (authenticated): `GET /api/admin/health/integrations`
+
+### GitHub integration
+
+GitHub is **opt-in**. OAuth and webhook processing are bypassed unless `GitHub:Enabled` is `true` **and** OAuth app credentials are set.
+
+```json
+"GitHub": {
+  "Enabled": true,
+  "ClientId": "YOUR_GITHUB_APP_CLIENT_ID",
+  "ClientSecret": "YOUR_GITHUB_APP_CLIENT_SECRET",
+  "CallbackPath": "/api/integrations/github/callback"
+}
+```
+
+Environment variables: `GITHUB__ENABLED`, `GITHUB__CLIENTID`, `GITHUB__CLIENTSECRET`
+
+**Webhook URL** (when enabled): `POST /api/integrations/github/webhook`  
+Configure in GitHub repo → Settings → Webhooks. Use the per-project webhook secret from **Projects → Integrations**.
+
+**OAuth:** Use **Connect with GitHub OAuth** on the Integrations page after credentials are configured.
 
 ## Run the app
-
-From the repository root:
 
 ```bash
 cd WorkOps
 dotnet run
 ```
 
-Or open `WorkOps.slnx` in Visual Studio / Rider and start the **http** or **https** profile.
+Default dev URLs: HTTP `http://localhost:5231`, HTTPS `https://localhost:7066`
 
-Default dev URLs (see `WorkOps/Properties/launchSettings.json`):
+## Features
 
-- HTTP: [http://localhost:5231](http://localhost:5231)
-- HTTPS: [https://localhost:7066](https://localhost:7066)
+### Core
+- Account: sign up, log in, log out, profile, password reset
+- Projects: list, create, edit, team access, custom workflows, metadata (labels/components/versions)
+- Issues: create/edit, hierarchy (Epic→Story→Task/Bug), comments with @mentions, attachments, issue linking, archive
+- Kanban board with drag-and-drop status updates
+- Work items list with filters, Excel export, bulk status update
+- Global search across accessible projects
 
-Unauthenticated users are sent to `/login`. After sign-in, the home route redirects to `/Dashboard`.
+### Scrum
+- Sprint backlog, sprint board, burndown and velocity reports (Scrum delivery model)
 
-## Database
+### Notifications
+- In-app inbox with unread badge
+- SignalR realtime notifications
+- Web Push (VAPID) when configured
+- Email notifications when SMTP enabled
+- Issue watchers
 
-On startup, `SqlWorkOpsRepository.InitializeAsync()`:
+### Integrations
+- GitHub commit linking via webhooks
+- Slack outbound notify API
+- REST API v1 (`/api/v1/projects`, `/api/v1/issues/{id}`)
+- API keys (`POST /api/v1/apikeys`, use `X-Api-Key` header)
+- Outbound webhooks (configured in database)
 
-1. Creates the database if it is missing
-2. Ensures the schema
-3. Runs seed data
+### Real-time collaboration
+- Presence and edit locks on issue description (SignalR `/hubs/collaborations`)
+- Yjs update relay for future co-editing
 
-You can also apply or inspect the full script manually: `WorkOps/Database/fresh-db.sql` (e.g. in SQL Server Management Studio). Keep the catalog name in sync with your connection string’s `Initial Catalog` if you use a different database name.
+### Admin & audit
+- User onboarding and admin edit
+- Issue activity timeline on issue details (from `AuditEvents`)
+- Admin audit export by issue key
 
-## Features (high level)
-
-- **Account**: sign up, log in, log out, profile
-- **Workspace**: dashboard with project summaries and issues grouped by status
-- **Projects**: list, create, edit, project details, work item views
-- **Issues**: create and view details, parent links (e.g. epic/story)
-- **API** (authorized): session ping, user search, project link options for issue creation
-- **Audit** tables and triggers in the SQL model for change tracking (see `fresh-db.sql`)
+### Enterprise (foundation)
+- Password reset tokens, TOTP secret storage, backup codes columns
+- Automation rules table and execution engine
+- API key authentication middleware
 
 ## Project layout
 
 | Path | Purpose |
 |------|---------|
-| `WorkOps/` | Web application |
 | `WorkOps/Pages/` | Razor Pages UI |
-| `WorkOps/Services/` | Data access and JWT |
+| `WorkOps/Services/` | Data access, notifications, email |
+| `WorkOps/Hubs/` | SignalR hubs (notifications, collaboration) |
 | `WorkOps/Database/fresh-db.sql` | Optional full database script |
-| `WorkOps.slnx` | Solution |
 
 ## License
 
-This repository is a personal learning project; add a `LICENSE` file if you need explicit terms.
+Personal learning project.

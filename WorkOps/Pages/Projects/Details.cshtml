@@ -3,8 +3,8 @@
 @using WorkOps.Services
 @{
     ViewData["Title"] = Model.Project?.Name ?? "Project";
-    var canManageProjects = User.CanManageProjects();
     var canEditWorkItems = User.CanEditWorkItems();
+    var canManageProjects = User.CanManageProjects();
 }
 
 @if (Model.Project is null)
@@ -17,7 +17,7 @@ else
 {
     <section class="project-page">
         <div class="breadcrumbs-row">
-            <a asp-page="/Projects/Index">Projects</a>
+            <a asp-page="/Dashboard">Workspace</a>
             <span>/</span>
             <span>@Model.Project.Name</span>
             <span>/</span>
@@ -34,10 +34,9 @@ else
                 {
                     <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>
                 }
-                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Index" asp-route-projectid="@Model.Project.Id">Open board</a>
                 @if (canManageProjects)
                 {
-                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Workflow" asp-route-id="@Model.Project.Id">Workflow</a>
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Edit" asp-route-id="@Model.Project.Id">Edit project</a>
                 }
             </div>
         </header>
@@ -113,6 +112,8 @@ else
 
         <div class="project-board-grid project-board-wide">
             <div>
+                <partial name="_BoardHealthLegend" model="Model.TimelineHealth" />
+
                 <div class="board-columns project-overview-board">
                     @foreach (var column in Model.FilteredColumns)
                     {
@@ -125,11 +126,12 @@ else
                             <div class="WorkOps-list-body" data-drop-status="@column.Status">
                                 @foreach (var issue in column.Issues)
                                 {
-                                    <a class="WorkOps-issue-card @(canEditWorkItems ? "WorkOps-issue-card-draggable" : string.Empty)"
+                                    <a class="WorkOps-issue-card @Model.GetHealthCssClass(issue) @(canEditWorkItems ? "WorkOps-issue-card-draggable" : string.Empty)"
                                        draggable="@(canEditWorkItems ? "true" : "false")"
                                        asp-page="/Issues/Details"
                                        asp-route-id="@issue.Id"
-                                       data-issue-id="@issue.Id">
+                                       data-issue-id="@issue.Id"
+                                       title="@Model.GetHealthLabel(issue)">
                                         <p class="WorkOps-issue-title">@issue.Title</p>
                                         <div class="WorkOps-issue-footer">
                                             <div class="WorkOps-issue-icons">

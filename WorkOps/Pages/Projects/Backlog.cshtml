@@ -1,0 +1,273 @@
+@page "/Projects/Backlog/{id:int}"
+@model WorkOps.Pages.Projects.BacklogModel
+@using WorkOps.Models
+@using WorkOps.Services
+@{
+    ViewData["Title"] = Model.Project is null ? "Backlog" : $"{Model.Project.Name} Backlog";
+    ViewData["LeftNav"] = "projectList";
+    var canEditWorkItems = User.CanEditWorkItems();
+    var assignableSprints = Model.Sprints.Where(s =>
+        string.Equals(s.Status, SprintStatusExtensions.Planned, StringComparison.Ordinal)
+        || string.Equals(s.Status, SprintStatusExtensions.Active, StringComparison.Ordinal)).ToList();
+}
+
+@if (Model.Project is null)
+{
+    <section class="project-page"><h1>Project not found</h1></section>
+}
+else
+{
+    <section class="project-page backlog-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Dashboard">Workspace</a>
+            <span>/</span>
+            <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
+            <span>/</span>
+            <span>Backlog</span>
+        </div>
+
+        <header class="page-title-row">
+            <div>
+                <h1>Backlog</h1>
+                <p class="page-muted">Plan sprints and pull unscheduled work into iterations for <strong>@Model.Project.Name</strong>.</p>
+            </div>
+            <div class="page-actions">
+                <partial name="_BackButton" model="Model.BackNavigationUrl" />
+                @if (canEditWorkItems)
+                {
+                    <button type="button" class="WorkOps-button WorkOps-button-secondary" data-bs-toggle="modal" data-bs-target="#createSprintModal">New sprint</button>
+                    <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create" asp-route-projectid="@Model.Project.Id">Create issue</a>
+                }
+            </div>
+        </header>
+
+        @if (!Model.IsScrumProject)
+        {
+            <div class="backlog-scrum-notice" role="status">
+                This view is designed for Scrum projects. Switch the delivery model to Scrum in project settings to use sprints fully.
+            </div>
+        }
+
+        <div class="backlog-layout">
+            <aside class="backlog-sidebar">
+                <section class="backlog-panel backlog-panel--sprints">
+                    <header class="backlog-panel-header">
+                        <h2 class="backlog-panel-title">Sprints</h2>
+                        <span class="backlog-panel-count">@Model.Sprints.Count</span>
+                    </header>
+
+                    @if (canEditWorkItems)
+                    {
+                        <p class="backlog-sidebar-hint">Drag issues onto a sprint, or use <strong>Move to…</strong> on each card.</p>
+                    }
+
+                    @if (Model.Sprints.Count == 0)
+                    {
+                        <p class="page-muted backlog-panel-empty">No sprints yet. Use <strong>New sprint</strong> to start planning.</p>
+                    }
+                    else
+                    {
+                        <ul class="sprint-sidebar-list list-unstyled mb-0">
+                            @foreach (var sprint in Model.Sprints)
+                            {
+                                <li class="sprint-sidebar-item @(canEditWorkItems ? "sprint-drop-zone" : string.Empty) @(string.Equals(sprint.Status, SprintStatusExtensions.Active, StringComparison.Ordinal) ? "sprint-sidebar-item--active" : string.Empty)"
+                                    data-sprint-id="@sprint.Id">
+                                    <div class="sprint-sidebar-item-head">
+                                        <strong class="sprint-sidebar-item-name">@sprint.Name</strong>
+                                        <span class="backlog-sprint-badge backlog-sprint-badge--@sprint.Status.ToLowerInvariant()">@sprint.Status</span>
+                                    </div>
+                                    <p class="sprint-sidebar-item-dates">@sprint.StartDate.ToString("dd MMM") – @sprint.EndDate.ToString("dd MMM yyyy")</p>
+                                    <p class="sprint-sidebar-item-stats">@sprint.IssueCount issues · @sprint.TotalStoryPoints pts</p>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </section>
+            </aside>
+
+            <main class="backlog-main">
+                <section class="backlog-panel backlog-panel--issues">
+                    <header class="backlog-panel-header backlog-issues-header">
+                        <div>
+                            <h2 class="backlog-panel-title">Unscheduled work</h2>
+                            <p class="backlog-main-subtitle page-muted mb-0">
+                                @Model.FilteredBacklogIssues.Count shown
+                                @if (!string.IsNullOrWhiteSpace(Model.StatusFilter) || Model.FilteredBacklogIssues.Count != Model.BacklogIssues.Count)
+                                {
+                                    <span>of @Model.BacklogIssues.Count</span>
+                                }
+                                · not assigned to a sprint
+                            </p>
+                        </div>
+                        <form method="get" class="backlog-issues-toolbar" asp-route-id="@Model.Project.Id">
+                            <div class="backlog-toolbar-field">
+                                <label for="backlog-status-filter">Status</label>
+                                <select id="backlog-status-filter" name="StatusFilter" class="form-select WorkOps-select-filter" onchange="this.form.submit()">
+                                    <option value="">All statuses</option>
+                                    @foreach (var status in Model.StatusFilterOptions)
+                                    {
+                                        <option value="@status" selected="@(string.Equals(Model.StatusFilter, status, StringComparison.Ordinal) ? "selected" : null)">@Model.FormatStatus(status)</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="backlog-toolbar-field">
+                                <label for="backlog-sort">Sort by</label>
+                                <select id="backlog-sort" name="Sort" class="form-select WorkOps-select-filter" onchange="this.form.submit()">
+                                    <option value="updated" selected="@(string.Equals(Model.Sort, "updated", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Updated</option>
+                                    <option value="key" selected="@(string.Equals(Model.Sort, "key", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Key</option>
+                                    <option value="title" selected="@(string.Equals(Model.Sort, "title", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Title</option>
+                                    <option value="status" selected="@(string.Equals(Model.Sort, "status", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Status</option>
+                                    <option value="type" selected="@(string.Equals(Model.Sort, "type", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Type</option>
+                                    <option value="assignee" selected="@(string.Equals(Model.Sort, "assignee", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Assignee</option>
+                                </select>
+                            </div>
+                            <div class="backlog-toolbar-field">
+                                <label for="backlog-sort-dir">Order</label>
+                                <select id="backlog-sort-dir" name="SortDir" class="form-select WorkOps-select-filter" onchange="this.form.submit()">
+                                    <option value="desc" selected="@(string.Equals(Model.SortDir, "desc", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Descending</option>
+                                    <option value="asc" selected="@(string.Equals(Model.SortDir, "asc", StringComparison.OrdinalIgnoreCase) ? "selected" : null)">Ascending</option>
+                                </select>
+                            </div>
+                        </form>
+                    </header>
+
+                    @if (Model.BacklogIssues.Count == 0)
+                    {
+                        <div class="backlog-empty-state">
+                            <p class="backlog-empty-title">Backlog is clear</p>
+                            <p class="page-muted mb-0">All issues are assigned to sprints, or none have been created yet.</p>
+                        </div>
+                    }
+                    else if (Model.FilteredBacklogIssues.Count == 0)
+                    {
+                        <div class="backlog-empty-state">
+                            <p class="backlog-empty-title">No issues match this filter</p>
+                            <p class="page-muted mb-0">
+                                <a asp-page="/Projects/Backlog" asp-route-id="@Model.Project.Id" asp-route-Sort="@Model.Sort" asp-route-SortDir="@Model.SortDir">Clear status filter</a>
+                            </p>
+                        </div>
+                    }
+                    else
+                    {
+                        <ul class="backlog-issue-list list-unstyled mb-0">
+                            @foreach (var issue in Model.FilteredBacklogIssues)
+                            {
+                                <li class="backlog-issue-card @(canEditWorkItems ? "backlog-issue-draggable" : string.Empty)"
+                                    draggable="@(canEditWorkItems ? "true" : "false")"
+                                    data-issue-id="@issue.Id">
+                                    <div class="backlog-issue-card-main">
+                                        <span class="backlog-issue-key WorkOps-mono">@issue.IssueKey</span>
+                                        <span class="backlog-meta-chip backlog-meta-chip--status">@Model.FormatStatus(issue.Status)</span>
+                                        <a class="backlog-issue-title WorkOps-link-strong" asp-page="/Issues/Details" asp-route-id="@issue.Id">@issue.Title</a>
+                                    </div>
+                                    <div class="backlog-issue-card-actions">
+                                        <span class="backlog-meta-chip backlog-meta-chip--type">@issue.IssueType</span>
+                                        <span class="issue-priority @issue.PriorityCssClass" title="@issue.Priority">@Model.GetPriorityGlyph(issue)</span>
+                                        <span class="mini-avatar" title="@issue.Assignee">@Model.GetInitials(issue.Assignee)</span>
+                                        @if (canEditWorkItems && assignableSprints.Count > 0)
+                                        {
+                                            <form method="post" asp-page-handler="AssignIssue" asp-route-id="@Model.Project.Id" class="backlog-assign-form">
+                                                <input type="hidden" name="issueId" value="@issue.Id" />
+                                                <label class="visually-hidden" for="sprint-select-@issue.Id">Assign to sprint</label>
+                                                <select id="sprint-select-@issue.Id" name="sprintId" class="backlog-sprint-select" aria-label="Assign @issue.IssueKey to sprint">
+                                                    <option value="">Move to…</option>
+                                                    @foreach (var sprint in assignableSprints)
+                                                    {
+                                                        <option value="@sprint.Id">@sprint.Name</option>
+                                                    }
+                                                </select>
+                                            </form>
+                                        }
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </section>
+
+                @if (canEditWorkItems)
+                {
+                    <form method="post" asp-page-handler="AssignIssue" asp-route-id="@Model.Project.Id" id="backlog-assign-form" class="d-none">
+                        <input type="hidden" name="issueId" id="backlog-assign-issue-id" />
+                        <input type="hidden" name="sprintId" id="backlog-assign-sprint-id" />
+                    </form>
+                }
+            </main>
+        </div>
+
+        @if (canEditWorkItems)
+        {
+            <div class="modal fade backlog-sprint-modal" id="createSprintModal" tabindex="-1" aria-labelledby="createSprintModalLabel" aria-hidden="true" data-open-on-load="@(Model.OpenCreateSprintModal ? "true" : "false")">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content">
+                        <div class="modal-header backlog-sprint-modal-header">
+                            <h5 class="modal-title" id="createSprintModalLabel">New sprint</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <form method="post" asp-page-handler="CreateSprint" asp-route-id="@Model.Project.Id" class="backlog-sprint-modal-form">
+                            <div class="modal-body backlog-sprint-modal-body">
+                                <input type="hidden" asp-for="SprintInput.ProjectId" />
+                                <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+                                <div class="form-field">
+                                    <label asp-for="SprintInput.Name"></label>
+                                    <input asp-for="SprintInput.Name" placeholder="Sprint name" />
+                                    <span asp-validation-for="SprintInput.Name" class="text-danger"></span>
+                                </div>
+                                <div class="form-field">
+                                    <label asp-for="SprintInput.Goal"></label>
+                                    <textarea asp-for="SprintInput.Goal" rows="3" placeholder="What should this sprint achieve?"></textarea>
+                                </div>
+                                <div class="field-grid">
+                                    <div class="form-field">
+                                        <label asp-for="SprintInput.StartDate"></label>
+                                        <input asp-for="SprintInput.StartDate" type="date" />
+                                    </div>
+                                    <div class="form-field">
+                                        <label asp-for="SprintInput.EndDate"></label>
+                                        <input asp-for="SprintInput.EndDate" type="date" />
+                                        <span asp-validation-for="SprintInput.EndDate" class="text-danger"></span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="modal-footer backlog-sprint-modal-footer">
+                                <button type="button" class="WorkOps-button WorkOps-button-secondary" data-bs-dismiss="modal">Cancel</button>
+                                <button type="submit" class="WorkOps-button WorkOps-button-primary">Create sprint</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        }
+    </section>
+}
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    @if (Model.Project is not null && User.CanEditWorkItems())
+    {
+        <script src="~/js/backlog-sprint.js" asp-append-version="true"></script>
+        <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                var modalEl = document.getElementById('createSprintModal');
+                if (!modalEl || !window.bootstrap) {
+                    return;
+                }
+
+                var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                if (modalEl.dataset.openOnLoad === 'true') {
+                    modal.show();
+                }
+
+                modalEl.addEventListener('hidden.bs.modal', function () {
+                    var summary = modalEl.querySelector('.validation-summary-errors');
+                    if (summary) {
+                        summary.innerHTML = '';
+                    }
+                    modalEl.querySelectorAll('.text-danger').forEach(function (el) {
+                        el.textContent = '';
+                    });
+                });
+            });
+        </script>
+    }
+}

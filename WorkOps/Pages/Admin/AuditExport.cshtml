@@ -1,0 +1,78 @@
+@page "/Admin/AuditExport"
+@model WorkOps.Pages.Admin.AuditExportModel
+@{
+    ViewData["Title"] = "Export issue activity";
+}
+
+<section class="board-page projects-list-page">
+    <div class="breadcrumbs-row">
+        <span>Admin</span>
+        <span>/</span>
+        <span>Audit export</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <h1>Export issue activity</h1>
+            <p class="page-muted">Review or download audit events for a specific issue.</p>
+        </div>
+    </header>
+
+    <div class="create-form-card">
+        <form method="post" class="filters-bar flex-wrap align-items-end">
+            <div asp-validation-summary="ModelOnly" class="validation-summary-errors w-100 mb-2"></div>
+            <div class="form-field">
+                <label asp-for="Input.IssueKey"></label>
+                <input asp-for="Input.IssueKey" placeholder="PROJ-101" class="WorkOps-mono" />
+                <span asp-validation-for="Input.IssueKey" class="text-danger"></span>
+            </div>
+            <div class="form-field">
+                <label asp-for="Input.Take"></label>
+                <input asp-for="Input.Take" type="number" min="1" max="500" />
+            </div>
+            <button type="submit" class="WorkOps-button WorkOps-button-primary">Load activity</button>
+            <button type="submit" asp-page-handler="Export" class="WorkOps-button WorkOps-button-secondary">Export CSV</button>
+        </form>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.ResolvedIssueKey))
+    {
+        <div class="table-responsive WorkOps-table-wrap mt-4">
+            <h2 class="h5">Activity for @Model.ResolvedIssueKey (@Model.Activity.Count events)</h2>
+            @if (Model.Activity.Count == 0)
+            {
+                <p class="page-muted">No audit events recorded for this issue.</p>
+            }
+            else
+            {
+                <table class="WorkOps-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">When (UTC)</th>
+                            <th scope="col">Actor</th>
+                            <th scope="col">Action</th>
+                            <th scope="col">Description</th>
+                            <th scope="col">Field</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var e in Model.Activity)
+                    {
+                        <tr>
+                            <td class="WorkOps-nowrap">@e.CreatedUtc.ToString("dd MMM yyyy HH:mm")</td>
+                            <td>@(e.ActorName ?? "—")</td>
+                            <td>@e.ActionType</td>
+                            <td>@e.Description</td>
+                            <td>@(e.FieldName ?? "—")</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </div>
+    }
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

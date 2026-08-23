@@ -1,0 +1,9 @@
+@model WorkOps.Options.TimelineHealthOptions
+@if (Model.Enabled)
+{
+    <div class="board-health-legend" aria-label="Card colour guide">
+        <span class="board-health-legend-item board-health-legend-item--good">On schedule (≤ @Model.GreenMaxDelayPercent.ToString("0.#")% delay)</span>
+        <span class="board-health-legend-item board-health-legend-item--risk">At risk (@Model.GreenMaxDelayPercent.ToString("0.#")–@Model.AmberMaxDelayPercent.ToString("0.#")% delay)</span>
+        <span class="board-health-legend-item board-health-legend-item--critical">Critical (&gt; @Model.AmberMaxDelayPercent.ToString("0.#")% delay)</span>
+    </div>
+}

@@ -1,17 +1,13 @@
 using System.Data;
-using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
-using WorkOps.Hubs;
 using WorkOps.Models;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.SqlClient;
-using WebPush;
 
 namespace WorkOps.Services;
 
-public sealed class SqlWorkOpsRepository : IWorkOpsRepository
+public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
 {
     private const string MentionSourceIssueDescription = "IssueDescription";
     private const string MentionSourceComment = "Comment";
@@ -20,34 +16,29 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
     private readonly string _connectionString;
     private readonly ILogger<SqlWorkOpsRepository> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
-    private readonly IHubContext<NotificationsHub> _notificationsHubContext;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly TimesheetComplianceService _timesheetCompliance;
-    private readonly VapidDetails? _vapidDetails;
-    private readonly WebPushClient _webPushClient = new();
 
     public SqlWorkOpsRepository(
         IConfiguration configuration,
         ILogger<SqlWorkOpsRepository> logger,
         IHttpContextAccessor httpContextAccessor,
-        IHubContext<NotificationsHub> notificationsHubContext,
+        IServiceScopeFactory scopeFactory,
         TimesheetComplianceService timesheetCompliance)
     {
         _connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is missing.");
         _logger = logger;
         _httpContextAccessor = httpContextAccessor;
-        _notificationsHubContext = notificationsHubContext;
+        _scopeFactory = scopeFactory;
         _timesheetCompliance = timesheetCompliance;
+    }
 
-        var webPushSubject = configuration["WebPush:Subject"];
-        var webPushPublicKey = configuration["WebPush:PublicKey"];
-        var webPushPrivateKey = configuration["WebPush:PrivateKey"];
-        if (!string.IsNullOrWhiteSpace(webPushSubject) &&
-            !string.IsNullOrWhiteSpace(webPushPublicKey) &&
-            !string.IsNullOrWhiteSpace(webPushPrivateKey))
-        {
-            _vapidDetails = new VapidDetails(webPushSubject, webPushPublicKey, webPushPrivateKey);
-        }
+    private async Task DispatchNotificationAsync(NotificationPayload payload)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<INotificationDispatcher>();
+        await dispatcher.DispatchAsync(payload);
     }
 
     private int? GetActorUserId()
@@ -208,10 +199,11 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
         await EnsureSchemaAsync(connection);
+        await EnsureExtendedSchemaAsync(connection);
         await SeedAsync(connection);
     }
 
-    public async Task<WorkspaceDashboard> GetWorkspaceDashboardAsync(string? search, string? status)
+    public async Task<WorkspaceDashboard> GetWorkspaceDashboardAsync(string? search, string? status, bool includeUserAggregates = false)
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
@@ -237,19 +229,244 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             }
         }
 
+        var projectList = projects.Values.OrderBy(x => x.Name).ToList();
+        var openIssues = issues.Count(i => i.Status != IssueStatusExtensions.Done);
+        var doneIssues = issues.Count - openIssues;
+
+        var myIssues = actorUserId is int uid
+            ? issues.Where(i => i.AssigneeUserId == uid).ToList()
+            : [];
+        var myOpenIssues = myIssues.Where(i => i.Status != IssueStatusExtensions.Done).ToList();
+        var myDoneIssues = myIssues.Count - myOpenIssues.Count;
+        var today = DateTime.UtcNow.Date;
+        var dueSoonCutoff = today.AddDays(7);
+
+        int activeUsers = 0;
+        int inactiveUsers = 0;
+        List<NamedCount> usersByRole = [];
+        if (includeUserAggregates)
+        {
+            (activeUsers, inactiveUsers, usersByRole) = await GetUserAggregatesAsync(connection);
+        }
+
+        var kpis = new WorkspaceDashboardKpis
+        {
+            ProjectCount = projectList.Count,
+            TotalIssues = issues.Count,
+            OpenIssues = openIssues,
+            DoneIssues = doneIssues,
+            StatusCounts = CountIssuesByStatus(issues),
+            PriorityCounts = CountIssuesByPriority(issues),
+            IssueTypeCounts = CountIssuesByType(issues),
+            ProjectShareCounts = CountByProjectKey(issues),
+            AssigneeOpenCounts = CountOpenByAssignee(issues),
+            ActivityByWeek = CountActivityByWeek(issues),
+            ProjectBreakdowns = projectList
+                .Where(p => p.OpenIssueCount > 0 || p.DoneIssueCount > 0)
+                .OrderByDescending(p => p.OpenIssueCount + p.DoneIssueCount)
+                .Take(10)
+                .Select(p => new ProjectIssueBreakdown
+                {
+                    ProjectKey = p.Key,
+                    ProjectName = p.Name,
+                    OpenCount = p.OpenIssueCount,
+                    DoneCount = p.DoneIssueCount
+                })
+                .ToList(),
+            AssignedToMeOpen = myOpenIssues.Count,
+            AssignedToMeDone = myDoneIssues,
+            DueSoonCount = myOpenIssues.Count(i =>
+                i.EndDate is DateTime end &&
+                end.Date >= today &&
+                end.Date <= dueSoonCutoff),
+            OverdueCount = myOpenIssues.Count(i =>
+                i.EndDate is DateTime end &&
+                end.Date < today),
+            MyStatusCounts = CountIssuesByStatus(myIssues),
+            MyPriorityCounts = CountIssuesByPriority(myIssues),
+            MyIssueTypeCounts = CountIssuesByType(myIssues),
+            MyProjectCounts = CountByProjectKey(myIssues),
+            MyDueBreakdown = CountMyDueBreakdown(myOpenIssues, today, dueSoonCutoff),
+            MyActivityByWeek = CountActivityByWeek(myIssues),
+            RecentMyIssues = myIssues
+                .OrderByDescending(i => i.UpdatedUtc)
+                .Take(5)
+                .ToList(),
+            ActiveUserCount = activeUsers,
+            InactiveUserCount = inactiveUsers,
+            UsersByRole = usersByRole
+        };
+
         return new WorkspaceDashboard
         {
             TotalIssues = issues.Count,
-            Projects = projects.Values.OrderBy(x => x.Name).ToList(),
-            Columns = IssueStatusExtensions.AllTokens
-                .Select(token => new BoardColumn
-                {
-                    Status = token,
-                    Issues = issues.Where(x => x.Status == token).ToList()
-                })
-                .ToList()
+            Projects = projectList,
+            Kpis = kpis
         };
     }
+
+    private static IReadOnlyList<NamedCount> CountIssuesByStatus(IEnumerable<IssueSummary> issues)
+    {
+        return IssueStatusExtensions.AllTokens
+            .Select(token => new NamedCount
+            {
+                Name = IssueStatusExtensions.ToLabel(token),
+                Count = issues.Count(i => i.Status == token)
+            })
+            .Where(x => x.Count > 0)
+            .ToList();
+    }
+
+    private static IReadOnlyList<NamedCount> CountIssuesByPriority(IEnumerable<IssueSummary> issues)
+    {
+        return IssuePriorityExtensions.AllTokens
+            .Select(token => new NamedCount
+            {
+                Name = IssuePriorityExtensions.ToLabel(token),
+                Count = issues.Count(i => i.Priority == token)
+            })
+            .Where(x => x.Count > 0)
+            .ToList();
+    }
+
+    private static IReadOnlyList<NamedCount> CountIssuesByType(IEnumerable<IssueSummary> issues)
+    {
+        return IssueTypeExtensions.AllTokens
+            .Select(token => new NamedCount
+            {
+                Name = token,
+                Count = issues.Count(i => i.IssueType == token)
+            })
+            .Where(x => x.Count > 0)
+            .ToList();
+    }
+
+    private static IReadOnlyList<NamedCount> CountByProjectKey(IEnumerable<IssueSummary> issues, int take = 8)
+    {
+        return issues
+            .GroupBy(i => i.ProjectKey)
+            .Select(g => new NamedCount { Name = g.Key, Count = g.Count() })
+            .OrderByDescending(x => x.Count)
+            .Take(take)
+            .ToList();
+    }
+
+    private static IReadOnlyList<NamedCount> CountOpenByAssignee(IEnumerable<IssueSummary> issues, int take = 8)
+    {
+        return issues
+            .Where(i => i.Status != IssueStatusExtensions.Done)
+            .GroupBy(i => i.Assignee)
+            .Select(g => new NamedCount { Name = g.Key, Count = g.Count() })
+            .OrderByDescending(x => x.Count)
+            .Take(take)
+            .ToList();
+    }
+
+    private static IReadOnlyList<NamedCount> CountActivityByWeek(IEnumerable<IssueSummary> issues, int weeks = 6)
+    {
+        var today = DateTime.UtcNow.Date;
+        var result = new List<NamedCount>();
+        for (var w = weeks - 1; w >= 0; w--)
+        {
+            var weekStart = today.AddDays(-7 * w);
+            var weekEnd = weekStart.AddDays(7);
+            var count = issues.Count(i =>
+            {
+                var updated = i.UpdatedUtc.Date;
+                return updated >= weekStart && updated < weekEnd;
+            });
+            result.Add(new NamedCount
+            {
+                Name = weekStart.ToString("MMM d"),
+                Count = count
+            });
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<NamedCount> CountMyDueBreakdown(
+        IEnumerable<IssueSummary> myOpenIssues,
+        DateTime today,
+        DateTime dueSoonCutoff)
+    {
+        var list = myOpenIssues.ToList();
+        return new[]
+        {
+            new NamedCount
+            {
+                Name = "Due soon",
+                Count = list.Count(i => i.EndDate is DateTime end && end.Date >= today && end.Date <= dueSoonCutoff)
+            },
+            new NamedCount
+            {
+                Name = "Overdue",
+                Count = list.Count(i => i.EndDate is DateTime end && end.Date < today)
+            },
+            new NamedCount
+            {
+                Name = "On track",
+                Count = list.Count(i => i.EndDate is DateTime end && end.Date > dueSoonCutoff)
+            },
+            new NamedCount
+            {
+                Name = "No due date",
+                Count = list.Count(i => !i.EndDate.HasValue)
+            }
+        }.Where(x => x.Count > 0).ToList();
+    }
+
+    private static async Task<(int Active, int Inactive, List<NamedCount> ByRole)> GetUserAggregatesAsync(SqlConnection connection)
+    {
+        const string countSql = """
+            SELECT
+                SUM(CASE WHEN IsActive = 1 THEN 1 ELSE 0 END),
+                SUM(CASE WHEN IsActive = 0 THEN 1 ELSE 0 END)
+            FROM Users;
+            """;
+
+        await using var countCommand = new SqlCommand(countSql, connection);
+        await using var countReader = await countCommand.ExecuteReaderAsync();
+        var active = 0;
+        var inactive = 0;
+        if (await countReader.ReadAsync())
+        {
+            active = countReader.IsDBNull(0) ? 0 : countReader.GetInt32(0);
+            inactive = countReader.IsDBNull(1) ? 0 : countReader.GetInt32(1);
+        }
+
+        await countReader.CloseAsync();
+
+        const string roleSql = """
+            SELECT [Role], COUNT(*)
+            FROM Users
+            WHERE IsActive = 1
+            GROUP BY [Role]
+            ORDER BY COUNT(*) DESC;
+            """;
+
+        await using var roleCommand = new SqlCommand(roleSql, connection);
+        await using var roleReader = await roleCommand.ExecuteReaderAsync();
+        var byRole = new List<NamedCount>();
+        while (await roleReader.ReadAsync())
+        {
+            var roleCode = roleReader.GetString(0);
+            byRole.Add(new NamedCount
+            {
+                Name = FormatRoleLabel(roleCode),
+                Count = roleReader.GetInt32(1)
+            });
+        }
+
+        return (active, inactive, byRole);
+    }
+
+    private static string FormatRoleLabel(string roleCode) => roleCode switch
+    {
+        UserRoles.ProjectAdmin => "Project admin",
+        UserRoles.ReadOnly => "Reader",
+        _ => roleCode
+    };
 
     public async Task<IReadOnlyList<ProjectSummary>> GetProjectsListAsync()
     {
@@ -3500,66 +3717,17 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         var notificationId = reader.GetInt32(0);
         var createdUtc = reader.GetDateTime(1);
-        var notificationPayload = new
-        {
-            id = notificationId,
-            title = notificationTitle,
-            body = notificationBody,
+
+        await DispatchNotificationAsync(new NotificationPayload(
+            mentionedUserId,
+            "Mention",
+            notificationTitle,
+            notificationBody,
             url,
             issueKey,
             projectKey,
-            createdUtc
-        };
-
-        await _notificationsHubContext.Clients
-            .User(mentionedUserId.ToString())
-            .SendAsync(
-                "notificationReceived",
-                notificationPayload);
-
-        await SendWebPushNotificationAsync(mentionedUserId, notificationPayload);
-    }
-
-    private async Task SendWebPushNotificationAsync(int userId, object payload)
-    {
-        if (_vapidDetails is null)
-        {
-            return;
-        }
-
-        IReadOnlyList<PushSubscriptionRecord> subscriptions;
-        try
-        {
-            subscriptions = await GetPushSubscriptionsAsync(userId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to load push subscriptions for user {UserId}", userId);
-            return;
-        }
-
-        if (subscriptions.Count == 0)
-        {
-            return;
-        }
-
-        var jsonPayload = JsonSerializer.Serialize(payload);
-        foreach (var subscription in subscriptions)
-        {
-            var pushSubscription = new PushSubscription(subscription.Endpoint, subscription.P256dh, subscription.Auth);
-            try
-            {
-                await _webPushClient.SendNotificationAsync(pushSubscription, jsonPayload, _vapidDetails);
-            }
-            catch (WebPushException ex) when (ex.StatusCode == HttpStatusCode.Gone || ex.StatusCode == HttpStatusCode.NotFound)
-            {
-                await RemovePushSubscriptionAsync(userId, subscription.Endpoint);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to send web push for user {UserId}", userId);
-            }
-        }
+            notificationId,
+            createdUtc));
     }
 
     private static async Task<string> GetProjectKeyByIssueIdAsync(SqlConnection connection, SqlTransaction transaction, int issueId)
@@ -3681,15 +3849,21 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         string? issueType = null,
         string? priority = null,
         string? assigneeSubstr = null,
-        int? actorUserId = null)
+        int? actorUserId = null,
+        int? sprintId = null,
+        bool onlyUnassignedSprint = false)
     {
         const string sql = """
             SELECT i.Id, i.IssueKey, i.Title, i.Summary, p.[Key], i.Priority, i.Status, i.IssueType,
-                   CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName, i.AssigneeUserId, ISNULL(i.UpdatedUtc, i.CreatedUtc) AS UpdatedUtc
+                   CONCAT(ua.FirstName, ' ', ua.LastName) AS AssigneeName, i.AssigneeUserId,
+                   i.StartDate, i.EndDate, ISNULL(i.UpdatedUtc, i.CreatedUtc) AS UpdatedUtc
             FROM Issues i
             INNER JOIN Projects p ON p.Id = i.ProjectId
             INNER JOIN Users ua ON ua.Id = i.AssigneeUserId
-            WHERE (@ProjectId IS NULL OR i.ProjectId = @ProjectId)
+            WHERE ISNULL(i.IsArchived, 0) = 0
+              AND (@ProjectId IS NULL OR i.ProjectId = @ProjectId)
+              AND (@SprintId IS NULL OR i.SprintId = @SprintId)
+              AND (@OnlyUnassignedSprint = 0 OR i.SprintId IS NULL)
               AND (
                     @ActorUserId IS NULL
                     OR EXISTS (
@@ -3720,6 +3894,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
 
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@ProjectId", SqlDbType.Int).Value = projectId ?? (object)DBNull.Value;
+        command.Parameters.Add("@SprintId", SqlDbType.Int).Value = sprintId ?? (object)DBNull.Value;
+        command.Parameters.AddWithValue("@OnlyUnassignedSprint", onlyUnassignedSprint ? 1 : 0);
         command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
         command.Parameters.Add("@Status", SqlDbType.NVarChar, 40).Value = string.IsNullOrWhiteSpace(status) ? DBNull.Value : status;
         command.Parameters.Add("@Search", SqlDbType.NVarChar, 140).Value = string.IsNullOrWhiteSpace(search) ? DBNull.Value : search;
@@ -3743,7 +3919,9 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
                 IssueType = reader.GetString(7),
                 Assignee = reader.GetString(8),
                 AssigneeUserId = reader.GetInt32(9),
-                UpdatedUtc = reader.GetDateTime(10)
+                StartDate = reader.IsDBNull(10) ? null : reader.GetDateTime(10),
+                EndDate = reader.IsDBNull(11) ? null : reader.GetDateTime(11),
+                UpdatedUtc = reader.GetDateTime(12)
             });
         }
 
@@ -4285,8 +4463,8 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             USING (VALUES
                 (N'Admin', N'Admin', N'User and access management; read-only on projects and work items.'),
                 (N'ProjectAdmin', N'Manager / Project Admin', N'Manages projects and work items, but not user administration.'),
-                (N'Contributor', N'Editor / Contributor', N'Can create and update work items.'),
-                (N'ReadOnly', N'Viewer / ReadOnly', N'Can view data but cannot modify business data.')
+                (N'Contributor', N'Editor / Contributor', N'Can create and update work items and view reports.'),
+                (N'ReadOnly', N'Viewer / ReadOnly', N'Can view projects, work items, and reports but cannot modify business data.')
             ) AS s([Code], [Name], [Description])
             ON t.[Code] = s.[Code]
             WHEN MATCHED THEN UPDATE SET t.[Name] = s.[Name], t.[Description] = s.[Description], t.IsSystemRole = 1
@@ -4329,14 +4507,13 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
             USING (VALUES
                 (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
                 (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
-                (N'Contributor', N'WorkItems.Edit')
+                (N'Contributor', N'WorkItems.Edit'), (N'Contributor', N'Reports.View'),
+                (N'ReadOnly', N'Reports.View')
             ) AS srp(RoleCode, PermissionCode)
             ON trp.RoleCode = srp.RoleCode AND trp.PermissionCode = srp.PermissionCode
             WHEN NOT MATCHED THEN
                 INSERT (RoleCode, PermissionCode) VALUES (srp.RoleCode, srp.PermissionCode);
 
-            IF OBJECT_ID(N'RolePermissions', N'U') IS NOT NULL
-                DELETE FROM RolePermissions WHERE RoleCode = N'Contributor' AND PermissionCode = N'Reports.View';
             IF OBJECT_ID(N'RolePermissions', N'U') IS NOT NULL
                 DELETE FROM RolePermissions WHERE RoleCode = N'ProjectAdmin' AND PermissionCode = N'Users.Manage';
 
@@ -4856,13 +5033,14 @@ public sealed class SqlWorkOpsRepository : IWorkOpsRepository
         var hash = BCrypt.Net.BCrypt.HashPassword("Test@123");
 
         const string userSql = """
-            INSERT INTO Users (FirstName, LastName, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
-            VALUES (@FirstName, @LastName, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL);
+            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
+            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL);
             """;
         await using (var command = new SqlCommand(userSql, connection))
         {
             command.Parameters.AddWithValue("@FirstName", "Admin");
             command.Parameters.AddWithValue("@LastName", "Admin");
+            command.Parameters.AddWithValue("@Designation", "Administrator");
             command.Parameters.AddWithValue("@Email", "admin@contecglobal.com");
             command.Parameters.AddWithValue("@PasswordHash", hash);
             command.Parameters.AddWithValue("@Role", UserRoles.Admin);

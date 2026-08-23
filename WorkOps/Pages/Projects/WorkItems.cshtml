@@ -15,11 +15,9 @@ else
 {
     <section class="board-page projects-list-page work-items-page">
         <div class="breadcrumbs-row">
-            <span>Workspace</span>
+            <a asp-page="/Dashboard">Workspace</a>
             <span>/</span>
-            <a asp-page="/Projects/Index">All projects</a>
-            <span>/</span>
-            <span class="WorkOps-mono">@Model.Project.Key</span>
+            <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
             <span>/</span>
             <span>Work items</span>
         </div>
@@ -30,7 +28,7 @@ else
                 <p class="page-muted">View all work items in this project. Use filters to narrow results. Lead: <strong>@Model.Project.Lead</strong></p>
             </div>
             <div class="board-header-actions d-flex gap-2 flex-wrap align-items-center">
-                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Index">Back to projects</a>
+                <partial name="_BackButton" model="Model.BackNavigationUrl" />
                 <a class="WorkOps-button WorkOps-button-secondary" href="@Url.Page("/Projects/WorkItems", "Export", new { id = Model.Project!.Id, Search = Model.Search, Status = Model.Status, IssueType = Model.IssueType, Priority = Model.Priority, Assignee = Model.Assignee })">Export to Excel</a>
                 @if (canEditWorkItems)
                 {
@@ -39,48 +37,68 @@ else
             </div>
         </header>
 
-        <form method="get" class="filters-bar work-items-filters flex-wrap" asp-route-id="@Model.Project.Id">
-            <div class="search-box work-items-search">
-                <span class="search-icon">⌕</span>
-                <input name="Search" value="@Model.Search" placeholder="Search key, title, assignee&hellip;" />
+        <form method="get" class="issue-filters" asp-route-id="@Model.Project.Id">
+            <div class="issue-filters-row issue-filters-search-row">
+                <div class="search-box issue-filters-search">
+                    <span class="search-icon">⌕</span>
+                    <input name="Search" value="@Model.Search" placeholder="Search key, title, assignee&hellip;" aria-label="Search work items" />
+                </div>
             </div>
 
-            <select name="Status" class="form-select WorkOps-select-filter" id="f-status">
-                <option value="">All statuses</option>
-                @foreach (var s in Model.StatusOptions)
-                {
-                    <option value="@s" selected="@(string.Equals(Model.Status, s, StringComparison.Ordinal) ? "selected" : null)">@Model.FormatStatus(s)</option>
-                }
-            </select>
+            <div class="issue-filters-row issue-filters-controls">
+                <div class="issue-filters-selects">
+                    <div class="issue-filters-field">
+                        <label for="f-status">Status</label>
+                        <select name="Status" class="form-select WorkOps-select-filter" id="f-status">
+                            <option value="">All statuses</option>
+                            @foreach (var s in Model.StatusOptions)
+                            {
+                                <option value="@s" selected="@(string.Equals(Model.Status, s, StringComparison.Ordinal) ? "selected" : null)">@Model.FormatStatus(s)</option>
+                            }
+                        </select>
+                    </div>
 
-            <select name="IssueType" class="form-select WorkOps-select-filter" id="f-type">
-                <option value="">All types</option>
-                @foreach (var t in Model.TypeOptions)
-                {
-                    <option value="@t" selected="@(string.Equals(Model.IssueType, t, StringComparison.Ordinal) ? "selected" : null)">@t</option>
-                }
-            </select>
+                    <div class="issue-filters-field">
+                        <label for="f-type">Type</label>
+                        <select name="IssueType" class="form-select WorkOps-select-filter" id="f-type">
+                            <option value="">All types</option>
+                            @foreach (var t in Model.TypeOptions)
+                            {
+                                <option value="@t" selected="@(string.Equals(Model.IssueType, t, StringComparison.Ordinal) ? "selected" : null)">@t</option>
+                            }
+                        </select>
+                    </div>
 
-            <select name="Priority" class="form-select WorkOps-select-filter" id="f-priority">
-                <option value="">All priorities</option>
-                @foreach (var p in Model.PriorityOptions)
-                {
-                    <option value="@p" selected="@(string.Equals(Model.Priority, p, StringComparison.Ordinal) ? "selected" : null)">@p</option>
-                }
-            </select>
+                    <div class="issue-filters-field">
+                        <label for="f-priority">Priority</label>
+                        <select name="Priority" class="form-select WorkOps-select-filter" id="f-priority">
+                            <option value="">All priorities</option>
+                            @foreach (var p in Model.PriorityOptions)
+                            {
+                                <option value="@p" selected="@(string.Equals(Model.Priority, p, StringComparison.Ordinal) ? "selected" : null)">@p</option>
+                            }
+                        </select>
+                    </div>
+                </div>
 
-            <div class="work-items-assignee WorkOps-user-autocomplete-wrap">
-                <input name="Assignee"
-                       id="WorkItemsFilter_Assignee"
-                       class="form-control WorkOps-user-autocomplete"
-                       value="@Model.Assignee"
-                       placeholder="Assignee"
-                       autocomplete="off"
-                       data-user-search-endpoint="/api/users/search" />
+                <div class="issue-filters-extra">
+                    <div class="issue-filters-field work-items-assignee WorkOps-user-autocomplete-wrap">
+                        <label for="WorkItemsFilter_Assignee">Assignee</label>
+                        <input name="Assignee"
+                               id="WorkItemsFilter_Assignee"
+                               class="form-control WorkOps-user-autocomplete"
+                               value="@Model.Assignee"
+                               placeholder="Anyone"
+                               autocomplete="off"
+                               data-user-search-endpoint="/api/users/search" />
+                    </div>
+                </div>
+
+                <div class="issue-filters-actions">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Apply filters</button>
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/WorkItems" asp-route-id="@Model.Project.Id">Clear</a>
+                </div>
             </div>
-
-            <button type="submit" class="WorkOps-button WorkOps-button-primary">Apply filters</button>
-            <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/WorkItems" asp-route-id="@Model.Project.Id">Clear</a>
         </form>
 
         @if (Model.Issues.Count == 0)
@@ -89,10 +107,27 @@ else
         }
         else
         {
+            @if (canEditWorkItems)
+            {
+                <div class="filters-bar mt-3 d-flex flex-wrap gap-2 align-items-center">
+                    <select id="bulkStatus" class="form-select WorkOps-select-filter" style="max-width:180px">
+                        <option value="">Bulk: status</option>
+                        @foreach (var s in Model.StatusOptions)
+                        {
+                            <option value="@s">@Model.FormatStatus(s)</option>
+                        }
+                    </select>
+                    <button type="button" id="bulkApplyBtn" class="WorkOps-button WorkOps-button-secondary">Apply to selected</button>
+                </div>
+            }
             <div class="table-responsive WorkOps-table-wrap mt-3">
                 <table class="WorkOps-table">
                     <thead>
                         <tr>
+                            @if (canEditWorkItems)
+                            {
+                                <th scope="col"><input type="checkbox" id="bulkSelectAll" /></th>
+                            }
                             <th scope="col">Key</th>
                             <th scope="col">Type</th>
                             <th scope="col">Title</th>
@@ -106,6 +141,10 @@ else
                     @foreach (var i in Model.Issues)
                     {
                         <tr>
+                            @if (canEditWorkItems)
+                            {
+                                <td><input type="checkbox" class="bulk-issue-check" value="@i.Id" /></td>
+                            }
                             <td class="WorkOps-nowrap WorkOps-mono">
                                 <a class="WorkOps-link-strong" asp-page="/Issues/Details" asp-route-id="@i.Id">@i.IssueKey</a>
                             </td>
@@ -129,4 +168,38 @@ else
 @section Scripts
 {
     <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
+    <script>
+        (function () {
+            var selectAll = document.getElementById('bulkSelectAll');
+            var applyBtn = document.getElementById('bulkApplyBtn');
+            var statusSel = document.getElementById('bulkStatus');
+            if (!applyBtn || !statusSel) return;
+
+            if (selectAll) {
+                selectAll.addEventListener('change', function () {
+                    document.querySelectorAll('.bulk-issue-check').forEach(function (cb) {
+                        cb.checked = selectAll.checked;
+                    });
+                });
+            }
+
+            applyBtn.addEventListener('click', async function () {
+                var status = statusSel.value;
+                if (!status) return;
+                var ids = Array.from(document.querySelectorAll('.bulk-issue-check:checked')).map(function (cb) {
+                    return parseInt(cb.value, 10);
+                }).filter(function (n) { return !Number.isNaN(n); });
+                if (ids.length === 0) return;
+
+                var resp = await fetch('/api/issues/bulk-update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ issueIds: ids, status: status })
+                });
+                if (resp.ok) window.location.reload();
+                else alert('Bulk update failed.');
+            });
+        })();
+    </script>
 }

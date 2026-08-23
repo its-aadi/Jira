@@ -55,7 +55,7 @@
                     <input asp-for="Input.RememberMe" />
                     <span>Keep me signed in</span>
                 </label>
-                <a href="#" class="auth-inline-link">Forgot password?</a>
+                <a asp-page="/Auth/ForgotPassword" class="auth-inline-link">Forgot password?</a>
             </div>
 
             <button type="submit" class="WorkOps-button WorkOps-button-primary auth-submit">Log in</button>

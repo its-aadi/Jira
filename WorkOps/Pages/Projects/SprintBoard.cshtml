@@ -1,0 +1,115 @@
+@page "/Projects/SprintBoard/{id:int}"
+@model WorkOps.Pages.Projects.SprintBoardModel
+@using WorkOps.Services
+@{
+    ViewData["Title"] = Model.Project is null ? "Sprint board" : $"{Model.Project.Name} Sprint board";
+    ViewData["LeftNav"] = "projectList";
+    var canEditWorkItems = User.CanEditWorkItems();
+    var canViewReports = User.CanViewReports();
+}
+
+@if (Model.Project is null)
+{
+    <section class="board-page"><h1>Project not found</h1></section>
+}
+else
+{
+    <section class="board-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Dashboard">Workspace</a>
+            <span>/</span>
+            <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
+            <span>/</span>
+            <span>Sprint board</span>
+        </div>
+
+        <header class="board-header">
+            <div>
+                <h1>Sprint board</h1>
+                @if (Model.ActiveSprint is not null)
+                {
+                    <p class="page-muted mb-0"><strong>@Model.ActiveSprint.Name</strong> · @Model.ActiveSprint.StartDate.ToString("dd MMM") – @Model.ActiveSprint.EndDate.ToString("dd MMM yyyy")</p>
+                    @if (!string.IsNullOrWhiteSpace(Model.ActiveSprint.Goal))
+                    {
+                        <p class="page-muted mb-0">Goal: @Model.ActiveSprint.Goal</p>
+                    }
+                }
+                else
+                {
+                    <p class="page-muted mb-0">No active sprint. Activate a sprint to track sprint work here.</p>
+                }
+            </div>
+            <div class="board-header-actions d-flex gap-2 flex-wrap">
+                <partial name="_BackButton" model="Model.BackNavigationUrl" />
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Backlog" asp-route-id="@Model.Project.Id">Backlog</a>
+                @if (canViewReports)
+                {
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Reports" asp-route-id="@Model.Project.Id">Reports</a>
+                }
+            </div>
+        </header>
+
+        @if (Model.ActiveSprint is null)
+        {
+            <p class="page-muted">Open the backlog to create or activate a sprint.</p>
+        }
+        else
+        {
+            <partial name="_BoardHealthLegend" model="Model.TimelineHealth" />
+
+            <div class="board-columns">
+                @foreach (var column in Model.Columns)
+                {
+                    <section class="WorkOps-list">
+                        <header class="WorkOps-list-header">
+                            <span>@Model.FormatStatus(column.Status)</span>
+                            <span>@column.Issues.Count</span>
+                        </header>
+
+                        <div class="WorkOps-list-body" data-drop-status="@column.Status">
+                            @foreach (var issue in column.Issues)
+                            {
+                                <a class="WorkOps-issue-card @Model.GetHealthCssClass(issue) @(canEditWorkItems ? "WorkOps-issue-card-draggable" : string.Empty)"
+                                   draggable="@(canEditWorkItems ? "true" : "false")"
+                                   asp-page="/Issues/Details"
+                                   asp-route-id="@issue.Id"
+                                   data-issue-id="@issue.Id"
+                                   title="@Model.GetHealthLabel(issue)">
+                                    <p class="WorkOps-issue-meta WorkOps-mono">@issue.IssueKey</p>
+                                    <p class="WorkOps-issue-title">@issue.Title</p>
+                                    <div class="WorkOps-issue-footer">
+                                        <div class="WorkOps-issue-icons">
+                                            <span class="issue-type-mark">@Model.GetIssueTypeGlyph(issue)</span>
+                                            <span class="issue-priority @issue.PriorityCssClass">@Model.GetPriorityGlyph(issue)</span>
+                                        </div>
+                                        <span class="mini-avatar" title="@issue.Assignee">@Model.GetInitials(issue.Assignee)</span>
+                                    </div>
+                                </a>
+                            }
+
+                            @if (column.Issues.Count == 0)
+                            {
+                                <div class="WorkOps-empty">No issues</div>
+                            }
+                        </div>
+                    </section>
+                }
+            </div>
+
+            @if (canEditWorkItems)
+            {
+                <form method="post" asp-page-handler="MoveIssue" asp-route-id="@Model.Project.Id" id="board-move-form" class="board-move-form">
+                    <input type="hidden" name="issueId" id="board-move-issue-id" />
+                    <input type="hidden" name="toStatus" id="board-move-to-status" />
+                </form>
+            }
+        }
+    </section>
+}
+
+@section Scripts {
+    @if (Model.Project is not null && Model.ActiveSprint is not null && canEditWorkItems)
+    {
+        <script src="~/js/board.js" asp-append-version="true"></script>
+    }
+}

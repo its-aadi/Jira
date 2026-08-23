@@ -1,0 +1,101 @@
+@page "/Projects/Integrations/{id:int}"
+@model WorkOps.Pages.Projects.IntegrationsModel
+@{
+    ViewData["Title"] = Model.Project is null ? "Integrations" : $"{Model.Project.Name} Integrations";
+    ViewData["LeftNav"] = "projectList";
+}
+
+@if (Model.Project is null)
+{
+    <section class="board-page"><h1>Project not found</h1></section>
+}
+else
+{
+    <section class="create-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Dashboard">Workspace</a>
+            <span>/</span>
+            <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
+            <span>/</span>
+            <span>Integrations</span>
+        </div>
+
+        <div class="create-layout">
+            <div class="create-form-card">
+                <h1>GitHub integration</h1>
+                <p class="page-muted">Connect a repository for commit and pull request links on issues in <strong>@Model.Project.Name</strong>.</p>
+
+                @if (!Model.GitHubIntegrationEnabled)
+                {
+                    <div class="alert alert-warning mt-3">
+                        GitHub integration is disabled. Set <code>GitHub:Enabled</code> to <code>true</code> and configure OAuth credentials to use this feature.
+                    </div>
+                }
+                else if (!Model.GitHubIntegrationAvailable)
+                {
+                    <div class="alert alert-warning mt-3">
+                        GitHub OAuth is not configured. Set <code>GitHub:ClientId</code> and <code>GitHub:ClientSecret</code> (or environment variables <code>GITHUB__CLIENTID</code> / <code>GITHUB__CLIENTSECRET</code>).
+                    </div>
+                }
+
+                <form method="post" asp-route-id="@Model.Project.Id" class="mt-4">
+                    <input type="hidden" asp-for="Input.ProjectId" />
+                    <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+
+                    <div class="form-field full">
+                        <label asp-for="Input.RepoFullName"></label>
+                        <input asp-for="Input.RepoFullName" placeholder="org/repo" disabled="@(!Model.GitHubIntegrationEnabled)" />
+                        <span asp-validation-for="Input.RepoFullName" class="text-danger"></span>
+                    </div>
+
+                    @if (Model.GitHubIntegrationAvailable)
+                    {
+                        <div class="mt-2">
+                            <a class="WorkOps-button WorkOps-button-secondary"
+                               href="/api/integrations/github/authorize?projectId=@Model.Project.Id">
+                                Connect with GitHub OAuth
+                            </a>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(Model.Integration?.WebhookSecret))
+                    {
+                        <div class="form-field full">
+                            <label>Webhook secret</label>
+                            <input readonly value="@Model.Integration.WebhookSecret" class="WorkOps-mono" />
+                            <p class="page-muted small mb-0">Use this secret when configuring the GitHub webhook for this project.</p>
+                        </div>
+                    }
+
+                    <div class="side-section mt-3">
+                        <label class="side-label">External links synced</label>
+                        <div class="side-value">@Model.ExternalLinkCount GitHub link@(Model.ExternalLinkCount == 1 ? string.Empty : "s") on project issues</div>
+                    </div>
+
+                    <div class="mt-4 d-flex gap-2">
+                        <button type="submit" class="WorkOps-button WorkOps-button-primary" disabled="@(!Model.GitHubIntegrationEnabled)">Save integration</button>
+                        @{
+                            ViewData["BackButtonLabel"] = "Cancel";
+                        }
+                        <partial name="_BackButton" model="Model.BackNavigationUrl" />
+                    </div>
+                </form>
+            </div>
+
+            <aside class="create-help">
+                <div class="side-section">
+                    <label class="side-label">Repository format</label>
+                    <div class="side-value">Enter the full repository name, for example <span class="WorkOps-mono">acme/platform</span>.</div>
+                </div>
+                <div class="side-section">
+                    <label class="side-label">Webhook secret</label>
+                    <div class="side-value">Generated on first save. Store it securely in your GitHub webhook settings.</div>
+                </div>
+            </aside>
+        </div>
+    </section>
+}
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

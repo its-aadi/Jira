@@ -1,5 +1,6 @@
 @page "{id:int}"
 @model WorkOps.Pages.Issues.DetailsModel
+@using WorkOps.Models
 @using WorkOps.Services
 @{
     ViewData["Title"] = Model.Issue?.IssueKey ?? "Issue";
@@ -15,6 +16,11 @@
 else
 {
     <section class="issue-page">
+        <div id="issueCollaborationRoot"
+             data-issue-id="@Model.Issue.Id"
+             data-user-id="@User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value">
+        <div id="issuePresenceStrip" class="page-muted small mb-2"></div>
+        <div id="issueEditLockBanner" class="alert alert-warning py-2 small mb-2" hidden></div>
         <div class="issue-layout">
             <div class="issue-main">
                 <div class="detail-toolbar">
@@ -214,9 +220,122 @@ else
                         <p class="mt-2 mb-0">@comment.Body</p>
                     </article>
                 }
+
+                <div class="section-title mt-4">Activity</div>
+                @if (Model.Activity.Count == 0)
+                {
+                    <p class="page-muted">No activity recorded yet.</p>
+                }
+                else
+                {
+                    <ul class="list-unstyled activity-timeline">
+                        @foreach (var ev in Model.Activity)
+                        {
+                            <li class="py-2 border-bottom small">
+                                <strong>@(ev.ActorName ?? "System")</strong>
+                                <span class="text-muted">@ev.CreatedUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</span>
+                                <div>@ev.Description</div>
+                                @if (!string.IsNullOrWhiteSpace(ev.FieldName))
+                                {
+                                    <div class="text-muted">@ev.FieldName: @ev.OldValue → @ev.NewValue</div>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
             </div>
 
             <aside class="issue-side">
+                @if (Model.Labels.Count > 0)
+                {
+                    <div class="side-section">
+                        <label class="side-label">Labels</label>
+                        @foreach (var label in Model.Labels)
+                        {
+                            <span class="badge me-1" style="background:@label.Color">@label.Name</span>
+                        }
+                    </div>
+                }
+
+                @if (Model.IssueLinks.Count > 0 || canEditWorkItems)
+                {
+                    <div class="side-section">
+                        <label class="side-label">Links</label>
+                        <ul class="list-unstyled small mb-2">
+                            @foreach (var link in Model.IssueLinks)
+                            {
+                                <li class="d-flex justify-content-between align-items-start gap-2">
+                                    <span>
+                                        <span class="text-muted">@link.LinkType</span>
+                                        <a asp-page="/Issues/Details" asp-route-id="@link.TargetIssueId">@link.TargetIssueKey</a>
+                                        @link.TargetTitle
+                                    </span>
+                                    @if (canEditWorkItems)
+                                    {
+                                        <form method="post" asp-page-handler="RemoveLink" class="m-0">
+                                            <input type="hidden" name="linkId" value="@link.Id" />
+                                            <button type="submit" class="WorkOps-button WorkOps-button-empty btn-sm">×</button>
+                                        </form>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                        @if (canEditWorkItems)
+                        {
+                            <form method="post" asp-page-handler="AddLink" class="d-flex flex-column gap-1">
+                                <input asp-for="LinkTargetIssueId" type="number" placeholder="Target issue ID" class="form-control form-control-sm" />
+                                <select asp-for="LinkType" class="form-select form-select-sm">
+                                    @foreach (var lt in IssueLinkTypes.AllTokens)
+                                    {
+                                        <option value="@lt">@lt</option>
+                                    }
+                                </select>
+                                <button type="submit" class="WorkOps-button WorkOps-button-secondary btn-sm">Add link</button>
+                            </form>
+                        }
+                    </div>
+                }
+
+                @if (Model.ExternalLinks.Count > 0)
+                {
+                    <div class="side-section">
+                        <label class="side-label">External links</label>
+                        <ul class="list-unstyled small">
+                            @foreach (var ext in Model.ExternalLinks)
+                            {
+                                <li><a href="@ext.ExternalUrl" target="_blank" rel="noopener">@ext.Title</a></li>
+                            }
+                        </ul>
+                    </div>
+                }
+
+                @if (Model.BuildStatuses.Count > 0)
+                {
+                    <div class="side-section">
+                        <label class="side-label">Build status</label>
+                        @foreach (var build in Model.BuildStatuses)
+                        {
+                            <div class="small"><a href="@build.Url">@build.Pipeline</a>: @build.Status</div>
+                        }
+                    </div>
+                }
+
+                @if (Model.WatcherNames.Count > 0)
+                {
+                    <div class="side-section">
+                        <label class="side-label">Watchers</label>
+                        <div class="side-value small">@string.Join(", ", Model.WatcherNames)</div>
+                    </div>
+                }
+
+                @if (canEditWorkItems)
+                {
+                    <div class="side-section">
+                        <form method="post" asp-page-handler="Archive" onsubmit="return confirm('Archive this issue?');">
+                            <button type="submit" class="WorkOps-button WorkOps-button-secondary btn-sm w-100">Archive issue</button>
+                        </form>
+                    </div>
+                }
                 @if (Model.Issue.ParentIssueId.HasValue)
                 {
                     <div class="side-section">
@@ -290,6 +409,7 @@ else
                 </div>
             </aside>
         </div>
+        </div>
     </section>
 }
 
@@ -298,6 +418,7 @@ else
     <script src="~/js/user-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/mentions-autocomplete.js" asp-append-version="true"></script>
     <script src="~/js/date-input-calendar-only.js" asp-append-version="true"></script>
+    <script src="~/js/issue-collaboration.js" asp-append-version="true"></script>
     <script>
         (function () {
             var dropzone = document.getElementById('issueEditUploadDropzone');

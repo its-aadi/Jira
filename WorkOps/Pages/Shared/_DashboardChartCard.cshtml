@@ -1,0 +1,18 @@
+@model (string Title, string Hint, string CanvasId, string AriaLabel, bool HasData, string WrapClass, string EmptyMessage)
+
+<div class="dashboard-chart-card">
+    <div class="dashboard-chart-card-head">
+        <h2 class="dashboard-section-title">@Model.Title</h2>
+        <span class="dashboard-chart-hint">@Model.Hint</span>
+    </div>
+    @if (!Model.HasData)
+    {
+        <p class="dashboard-empty">@Model.EmptyMessage</p>
+    }
+    else
+    {
+        <div class="dashboard-chart-wrap @Model.WrapClass">
+            <canvas id="@Model.CanvasId" aria-label="@Model.AriaLabel"></canvas>
+        </div>
+    }
+</div>

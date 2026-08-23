@@ -1,0 +1,6 @@
+@model string
+@{
+    var buttonClass = ViewData["BackButtonClass"] as string ?? "WorkOps-button WorkOps-button-secondary";
+    var label = ViewData["BackButtonLabel"] as string ?? "Back";
+}
+<a class="@buttonClass" href="@Model">@label</a>

@@ -2,9 +2,12 @@
 
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
+    <RuntimeFrameworkVersion>9.0.18</RuntimeFrameworkVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts\**</DefaultItemExcludes>
+    <RollForward>LatestPatch</RollForward>
+    <UserSecretsId>workops-local-dev-secrets</UserSecretsId>
+    <DefaultItemExcludes>$(DefaultItemExcludes);artifacts\**;scripts\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

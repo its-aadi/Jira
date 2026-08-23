@@ -1,17 +1,21 @@
 using WorkOps.Models;
+using WorkOps.Options;
 using WorkOps.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.Options;
 
 namespace WorkOps.Pages.Projects;
 
 public class DetailsModel : PageModel
 {
     private readonly IWorkOpsRepository _repository;
+    private readonly TimelineHealthOptions _timelineHealth;
 
-    public DetailsModel(IWorkOpsRepository repository)
+    public DetailsModel(IWorkOpsRepository repository, IOptions<TimelineHealthOptions> timelineHealth)
     {
         _repository = repository;
+        _timelineHealth = timelineHealth.Value;
     }
 
     public ProjectBoard? Project { get; private set; }
@@ -30,6 +34,12 @@ public class DetailsModel : PageModel
     public bool HasActiveFilters =>
         !string.IsNullOrWhiteSpace(Search) ||
         !string.IsNullOrWhiteSpace(Assignee);
+
+    public TimelineHealthOptions TimelineHealth => _timelineHealth;
+
+    public string GetHealthCssClass(IssueSummary issue) => IssueTimelineHealth.ToCssClass(issue, _timelineHealth);
+
+    public string GetHealthLabel(IssueSummary issue) => IssueTimelineHealth.ToLabel(issue, _timelineHealth);
 
     public async Task<IActionResult> OnGetAsync(int id)
     {

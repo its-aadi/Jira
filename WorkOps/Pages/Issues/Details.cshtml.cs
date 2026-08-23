@@ -40,6 +40,19 @@ public class DetailsModel : PageModel
             ? DeliveryModelExtensions.GetGuidance(DeliveryModelExtensions.Kanban)
             : DeliveryModelExtensions.GetGuidance(Issue.ProjectDeliveryModel);
 
+    public IReadOnlyList<AuditEventSummary> Activity { get; private set; } = [];
+    public IReadOnlyList<IssueLinkRef> IssueLinks { get; private set; } = [];
+    public IReadOnlyList<string> WatcherNames { get; private set; } = [];
+    public IReadOnlyList<IssueExternalLink> ExternalLinks { get; private set; } = [];
+    public IReadOnlyList<IssueBuildStatus> BuildStatuses { get; private set; } = [];
+    public IReadOnlyList<LabelItem> Labels { get; private set; } = [];
+
+    [BindProperty]
+    public int? LinkTargetIssueId { get; set; }
+
+    [BindProperty]
+    public string LinkType { get; set; } = IssueLinkTypes.RelatesTo;
+
     public string DeliveryStatusPath =>
         Issue is null
             ? DeliveryModelExtensions.GetStatusPathLabel(DeliveryModelExtensions.Kanban)
@@ -178,6 +191,17 @@ public class DetailsModel : PageModel
             return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: true);
         }
 
+        if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var editorId))
+        {
+            var activeLock = await _repository.GetActiveEditLockAsync(id, "description");
+            if (activeLock is not null && activeLock.UserId != editorId)
+            {
+                ModelState.AddModelError(string.Empty, $"{activeLock.UserDisplayName} is editing the description. Try again shortly.");
+                TempData.SetError($"{activeLock.UserDisplayName} is editing the description.");
+                return await LoadIssueOrNotFoundAsync(id, preserveEditFromBinding: true);
+            }
+        }
+
         try
         {
             var softWarnings = await CollectSoftWarningsAsync(issueForReporter);
@@ -272,6 +296,48 @@ public class DetailsModel : PageModel
         return File(file.Content, file.ContentType, file.FileName);
     }
 
+    public async Task<IActionResult> OnPostAddLinkAsync(int id)
+    {
+        if (!User.CanEditWorkItems() || LinkTargetIssueId is not int targetId || targetId <= 0)
+        {
+            return Forbid();
+        }
+
+        await _repository.AddIssueLinkAsync(id, targetId, LinkType);
+        TempData.SetSuccess("Issue link added.");
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostRemoveLinkAsync(int id, int linkId)
+    {
+        if (!User.CanEditWorkItems())
+        {
+            return Forbid();
+        }
+
+        await _repository.RemoveIssueLinkAsync(linkId);
+        TempData.SetSuccess("Issue link removed.");
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostArchiveAsync(int id)
+    {
+        if (!User.CanEditWorkItems())
+        {
+            return Forbid();
+        }
+
+        var issue = await _repository.GetIssueAsync(id);
+        if (issue is null)
+        {
+            return NotFound();
+        }
+
+        await _repository.ArchiveIssueAsync(id);
+        TempData.SetSuccess("Issue archived.");
+        return RedirectToPage("/Projects/Details", new { id = issue.ProjectId });
+    }
+
     public string FormatStatus(string status) =>
         Workflow.Statuses.FirstOrDefault(s => string.Equals(s.Key, status, StringComparison.OrdinalIgnoreCase))?.Label
         ?? IssueStatusExtensions.ToLabel(status);
@@ -286,6 +352,12 @@ public class DetailsModel : PageModel
 
         Workflow = await _repository.GetProjectWorkflowAsync(Issue.ProjectId);
         Statuses = Workflow.Statuses.Select(s => s.Key).ToList();
+        Activity = await _repository.GetIssueActivityAsync(id);
+        IssueLinks = await _repository.GetIssueLinksAsync(id);
+        WatcherNames = await _repository.GetIssueWatcherNamesAsync(id);
+        ExternalLinks = await _repository.GetIssueExternalLinksAsync(id);
+        BuildStatuses = await _repository.GetIssueBuildStatusesAsync(id);
+        Labels = await _repository.GetIssueLabelsAsync(id);
 
         var email = User.FindFirstValue(ClaimTypes.Email);
         CommentAuthorDisplay = string.IsNullOrEmpty(email)
@@ -297,7 +369,13 @@ public class DetailsModel : PageModel
             PopulateEditFromIssue();
         }
 
-        SetBackNavigationTarget(id);
+        BackNavigationUrl = Issue is null
+            ? "/"
+            : BackNavigationExtensions.Resolve(
+                Request,
+                TempData,
+                Url.Page("/Index", new { projectId = Issue.ProjectId }) ?? "/",
+                BackUrlTempDataPrefix + id);
         return Page();
     }
 
@@ -347,65 +425,6 @@ public class DetailsModel : PageModel
             ModelState.Remove(key);
         }
     }
-
-    private void SetBackNavigationTarget(int id)
-    {
-        if (Issue is null)
-        {
-            return;
-        }
-
-        var boardUrl = Url.Page("/Index", new { projectId = Issue.ProjectId }) ?? "/";
-        var key = BackUrlTempDataPrefix + id;
-        var appBase = $"{Request.Scheme}://{Request.Host}{Request.PathBase}";
-
-        var fromReferer = TryGetInAppRefererIfDifferentPage(appBase);
-        if (fromReferer is not null)
-        {
-            BackNavigationUrl = fromReferer;
-            TempData[key] = fromReferer;
-            return;
-        }
-
-        if (TempData.Peek(key) is string { Length: > 0 } stored && IsInAppUrl(stored, appBase))
-        {
-            BackNavigationUrl = stored;
-            TempData.Keep(key);
-            return;
-        }
-
-        BackNavigationUrl = boardUrl;
-    }
-
-    private string? TryGetInAppRefererIfDifferentPage(string appBase)
-    {
-        var h = Request.Headers.Referer.ToString();
-        if (string.IsNullOrEmpty(h) || !Uri.TryCreate(h, UriKind.Absolute, out var u))
-        {
-            return null;
-        }
-
-        if (u.Scheme is not "http" and not "https" || !h.StartsWith(appBase, StringComparison.OrdinalIgnoreCase) || h.Length <= appBase.Length)
-        {
-            return null;
-        }
-
-        if (h[appBase.Length] is not ( '/' or '?' ))
-        {
-            return null;
-        }
-
-        var thisPath = (Request.PathBase + Request.Path).ToString();
-        if (string.Equals(u.AbsolutePath, thisPath, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return h;
-    }
-
-    private static bool IsInAppUrl(string url, string appBase) =>
-        url.Length > 0 && url.StartsWith(appBase, StringComparison.OrdinalIgnoreCase);
 
     private async Task<string?> ResolveMentionedUserIdsCsvFromTextAsync(string? text)
     {

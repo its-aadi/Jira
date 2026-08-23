@@ -6,7 +6,7 @@
 
 <section class="create-page">
     <div class="breadcrumbs-row">
-        <span>Projects</span>
+        <a asp-page="/Dashboard">Workspace</a>
         <span>/</span>
         <span>Create project</span>
     </div>
@@ -63,7 +63,10 @@
 
                 <div class="mt-4 d-flex gap-2">
                     <button type="submit" class="WorkOps-button WorkOps-button-primary">Create project</button>
-                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Cancel</a>
+                    @{
+                        ViewData["BackButtonLabel"] = "Cancel";
+                    }
+                    <partial name="_BackButton" model="Model.BackNavigationUrl" />
                 </div>
             </form>
         </div>

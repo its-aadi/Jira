@@ -23,6 +23,8 @@ public class EditModel : PageModel
 
     public string ProjectKey { get; private set; } = string.Empty;
 
+    public string BackNavigationUrl { get; private set; } = "/";
+
     public int ProjectId { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(int id)
@@ -35,6 +37,7 @@ public class EditModel : PageModel
 
         ProjectId = id;
         ProjectKey = project.Key;
+        BackNavigationUrl = BackNavigationExtensions.ResolveForProject(this, id);
         Input = new ProjectUpdateInput
         {
             Name = project.Name,
@@ -58,6 +61,7 @@ public class EditModel : PageModel
         {
             var p = await _repository.GetProjectForEditAsync(id);
             ProjectKey = p?.Key ?? string.Empty;
+            BackNavigationUrl = BackNavigationExtensions.ResolveForProject(this, id);
             return Page();
         }
 
@@ -72,6 +76,6 @@ public class EditModel : PageModel
             return NotFound();
         }
 
-        return RedirectToPage("/Projects/Index");
+        return RedirectToPage("/Projects/Details", new { id });
     }
 }

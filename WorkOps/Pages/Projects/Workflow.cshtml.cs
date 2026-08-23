@@ -24,6 +24,8 @@ public class WorkflowModel : PageModel
     [BindProperty]
     public string WorkflowJson { get; set; } = string.Empty;
 
+    public string BackNavigationUrl { get; private set; } = "/";
+
     public async Task<IActionResult> OnGetAsync(int id)
     {
         Project = await _repository.GetProjectForEditAsync(id);
@@ -32,6 +34,7 @@ public class WorkflowModel : PageModel
             return NotFound();
         }
 
+        BackNavigationUrl = BackNavigationExtensions.ResolveForProject(this, id);
         Workflow = await _repository.GetProjectWorkflowAsync(id);
         WorkflowJson = JsonSerializer.Serialize(Workflow, JsonOptions);
         return Page();
@@ -50,6 +53,7 @@ public class WorkflowModel : PageModel
             ModelState.AddModelError(nameof(WorkflowJson), "Workflow payload is required.");
             Workflow = await _repository.GetProjectWorkflowAsync(id);
             WorkflowJson = JsonSerializer.Serialize(Workflow, JsonOptions);
+            BackNavigationUrl = BackNavigationExtensions.ResolveForProject(this, id);
             return Page();
         }
 
@@ -63,6 +67,7 @@ public class WorkflowModel : PageModel
             ModelState.AddModelError(nameof(WorkflowJson), "Workflow format is invalid.");
             Workflow = await _repository.GetProjectWorkflowAsync(id);
             WorkflowJson = JsonSerializer.Serialize(Workflow, JsonOptions);
+            BackNavigationUrl = BackNavigationExtensions.ResolveForProject(this, id);
             return Page();
         }
 

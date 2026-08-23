@@ -9,9 +9,7 @@
     <div class="breadcrumbs-row">
         <a asp-page="/Dashboard">Workspace</a>
         <span>/</span>
-        <a asp-page="/Projects/Index">All projects</a>
-        <span>/</span>
-        <span class="WorkOps-mono">@Model.ProjectKey</span>
+        <a asp-page="/Projects/Details" asp-route-id="@Model.ProjectId">@Model.ProjectKey</a>
         <span>/</span>
         <span>Edit</span>
     </div>
@@ -67,7 +65,7 @@
 
                 <div class="mt-4 d-flex gap-2">
                     <button type="submit" class="WorkOps-button WorkOps-button-primary">Save project</button>
-                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Index">Back</a>
+                    <partial name="_BackButton" model="Model.BackNavigationUrl" />
                 </div>
             </form>
         </div>

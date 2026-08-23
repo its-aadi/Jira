@@ -21,8 +21,15 @@ public class CreateModel : PageModel
 
     public IReadOnlyList<string> DeliveryModels => DeliveryModelExtensions.AllTokens;
 
+    public string BackNavigationUrl { get; private set; } = "/";
+
     public void OnGet()
     {
+        BackNavigationUrl = BackNavigationExtensions.Resolve(
+            Request,
+            TempData,
+            Url.Page("/Dashboard") ?? "/",
+            "ProjectCreateBack");
     }
 
     public async Task<IActionResult> OnPostAsync()
@@ -34,6 +41,11 @@ public class CreateModel : PageModel
 
         if (!ModelState.IsValid)
         {
+            BackNavigationUrl = BackNavigationExtensions.Resolve(
+                Request,
+                TempData,
+                Url.Page("/Dashboard") ?? "/",
+                "ProjectCreateBack");
             return Page();
         }
 
@@ -47,6 +59,11 @@ public class CreateModel : PageModel
         {
             ModelState.AddModelError($"{nameof(Input)}.{nameof(Input.Key)}", ex.Message);
             TempData.SetError(ex.Message);
+            BackNavigationUrl = BackNavigationExtensions.Resolve(
+                Request,
+                TempData,
+                Url.Page("/Dashboard") ?? "/",
+                "ProjectCreateBack");
             return Page();
         }
     }

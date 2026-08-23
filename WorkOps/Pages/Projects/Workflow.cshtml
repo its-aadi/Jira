@@ -15,7 +15,7 @@ else
 {
     <section class="project-page workflow-page">
         <div class="breadcrumbs-row">
-            <a asp-page="/Projects/Index">Projects</a>
+            <a asp-page="/Dashboard">Workspace</a>
             <span>/</span>
             <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
             <span>/</span>
@@ -28,7 +28,7 @@ else
                 <p class="page-muted">Define statuses and transitions for <strong>@Model.Project.Name</strong>. These rules are saved per project.</p>
             </div>
             <div class="page-actions">
-                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">Back to project</a>
+                <partial name="_BackButton" model="Model.BackNavigationUrl" />
             </div>
         </header>
 

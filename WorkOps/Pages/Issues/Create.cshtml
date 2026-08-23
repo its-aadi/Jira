@@ -141,7 +141,7 @@
 
                 <div class="mt-4 d-flex gap-2">
                     <button type="submit" class="WorkOps-button WorkOps-button-primary">Create issue</button>
-                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Cancel</a>
+                    <a class="WorkOps-button WorkOps-button-secondary" href="@(string.IsNullOrEmpty(Model.ReturnUrl) ? Url.Page("/Dashboard") : Model.ReturnUrl)">Cancel</a>
                 </div>
             </form>
         </div>

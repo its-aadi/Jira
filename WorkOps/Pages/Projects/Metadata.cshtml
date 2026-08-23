@@ -1,0 +1,150 @@
+@page "/Projects/Metadata/{id:int}"
+@model WorkOps.Pages.Projects.MetadataModel
+@{
+    ViewData["Title"] = Model.Project is null ? "Metadata" : $"{Model.Project.Name} Metadata";
+    ViewData["LeftNav"] = "projectList";
+}
+
+@if (Model.Project is null)
+{
+    <section class="project-page"><h1>Project not found</h1></section>
+}
+else
+{
+    <section class="project-page metadata-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Dashboard">Workspace</a>
+            <span>/</span>
+            <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
+            <span>/</span>
+            <span>Metadata</span>
+        </div>
+
+        <header class="page-title-row">
+            <div>
+                <h1>Metadata</h1>
+                <p class="page-muted">Manage labels, components, and versions for <strong>@Model.Project.Name</strong> (<span class="WorkOps-mono">@Model.Project.Key</span>).</p>
+            </div>
+            <div class="page-actions">
+                <partial name="_BackButton" model="Model.BackNavigationUrl" />
+            </div>
+        </header>
+
+        <div class="metadata-sections-grid">
+            <article class="metadata-card">
+                <header class="metadata-card-header">
+                    <h2 class="metadata-card-title">Labels</h2>
+                    <span class="metadata-card-count">@Model.Labels.Count</span>
+                </header>
+
+                @if (Model.Labels.Count == 0)
+                {
+                    <p class="page-muted metadata-card-empty">No labels yet. Add one to tag issues in this project.</p>
+                }
+                else
+                {
+                    <ul class="metadata-card-list">
+                        @foreach (var l in Model.Labels)
+                        {
+                            <li>
+                                <span class="metadata-label-chip" style="background:@l.Color">@l.Name</span>
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <form method="post" asp-page-handler="AddLabel" asp-route-id="@Model.Project.Id" class="metadata-add-form">
+                    <div class="field-grid">
+                        <div class="form-field">
+                            <label asp-for="NewLabelName">Label name</label>
+                            <input asp-for="NewLabelName" placeholder="e.g. bug, enhancement" />
+                        </div>
+                        <div class="form-field">
+                            <label asp-for="NewLabelColor">Color</label>
+                            <input asp-for="NewLabelColor" type="color" class="metadata-color-input" />
+                        </div>
+                    </div>
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Add label</button>
+                </form>
+            </article>
+
+            <article class="metadata-card">
+                <header class="metadata-card-header">
+                    <h2 class="metadata-card-title">Components</h2>
+                    <span class="metadata-card-count">@Model.Components.Count</span>
+                </header>
+
+                @if (Model.Components.Count == 0)
+                {
+                    <p class="page-muted metadata-card-empty">No components yet. Group related work by area or module.</p>
+                }
+                else
+                {
+                    <ul class="metadata-card-list">
+                        @foreach (var c in Model.Components)
+                        {
+                            <li class="metadata-list-item">
+                                <strong>@c.Name</strong>
+                                @if (!string.IsNullOrWhiteSpace(c.Description))
+                                {
+                                    <span class="page-muted"> — @c.Description</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <form method="post" asp-page-handler="AddComponent" asp-route-id="@Model.Project.Id" class="metadata-add-form">
+                    <div class="field-grid">
+                        <div class="form-field full">
+                            <label asp-for="NewComponentName">Component name</label>
+                            <input asp-for="NewComponentName" placeholder="e.g. Authentication" />
+                        </div>
+                        <div class="form-field full">
+                            <label asp-for="NewComponentDescription">Description</label>
+                            <input asp-for="NewComponentDescription" placeholder="Optional short description" />
+                        </div>
+                    </div>
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Add component</button>
+                </form>
+            </article>
+
+            <article class="metadata-card">
+                <header class="metadata-card-header">
+                    <h2 class="metadata-card-title">Versions</h2>
+                    <span class="metadata-card-count">@Model.Versions.Count</span>
+                </header>
+
+                @if (Model.Versions.Count == 0)
+                {
+                    <p class="page-muted metadata-card-empty">No versions yet. Track releases and fix versions for issues.</p>
+                }
+                else
+                {
+                    <ul class="metadata-card-list">
+                        @foreach (var v in Model.Versions)
+                        {
+                            <li class="metadata-list-item">
+                                <span>@v.Name</span>
+                                @if (v.IsReleased)
+                                {
+                                    <span class="metadata-version-badge">Released</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <form method="post" asp-page-handler="AddVersion" asp-route-id="@Model.Project.Id" class="metadata-add-form">
+                    <div class="field-grid">
+                        <div class="form-field full">
+                            <label asp-for="NewVersionName">Version name</label>
+                            <input asp-for="NewVersionName" placeholder="e.g. 1.0.0" />
+                        </div>
+                    </div>
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Add version</button>
+                </form>
+            </article>
+        </div>
+    </section>
+}

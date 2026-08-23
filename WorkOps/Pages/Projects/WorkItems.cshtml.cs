@@ -46,6 +46,8 @@ public class WorkItemsModel : PageModel
         Workflow.Statuses.FirstOrDefault(x => string.Equals(x.Key, s, StringComparison.OrdinalIgnoreCase))?.Label
         ?? IssueStatusExtensions.ToLabel(s);
 
+    public string BackNavigationUrl { get; private set; } = "/";
+
     public async Task<IActionResult> OnGetAsync(int id)
     {
         var project = await _repository.GetProjectForEditAsync(id);
@@ -55,6 +57,7 @@ public class WorkItemsModel : PageModel
         }
 
         Project = project;
+        BackNavigationUrl = BackNavigationExtensions.ResolveForProject(this, id);
         Workflow = await _repository.GetProjectWorkflowAsync(id);
         StatusOptions = Workflow.Statuses.Select(s => s.Key).ToList();
 

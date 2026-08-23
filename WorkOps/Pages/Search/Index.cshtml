@@ -1,0 +1,212 @@
+@page "/Search"
+@model WorkOps.Pages.Search.IndexModel
+@{
+    ViewData["Title"] = "Search issues";
+}
+
+<section class="board-page projects-list-page search-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Search</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <h1>Search issues</h1>
+            <p class="page-muted">Find work items across projects you can access.</p>
+        </div>
+    </header>
+
+    <form method="get" class="issue-filters search-filters-panel">
+        <input type="hidden" name="PageNumber" value="1" />
+        <input type="hidden" name="Sort" value="@Model.Sort" />
+        <input type="hidden" name="SortDir" value="@Model.SortDir" />
+        <div class="issue-filters-row issue-filters-search-row">
+            <div class="search-box issue-filters-search">
+                <span class="search-icon">⌕</span>
+                <input name="Query" value="@Model.Query" placeholder="Key, title, or summary&hellip;" aria-label="Search query" />
+            </div>
+        </div>
+
+        <div class="issue-filters-row issue-filters-controls search-filters-grid">
+            <div class="issue-filters-field">
+                <label for="search-project">Project</label>
+                <select name="ProjectId" id="search-project" class="form-select WorkOps-select-filter">
+                    <option value="">All projects</option>
+                    @foreach (var p in Model.Projects)
+                    {
+                        <option value="@p.Id" selected="@(Model.EffectiveProjectId == p.Id ? "selected" : null)">@p.Key — @p.Name</option>
+                    }
+                </select>
+            </div>
+
+            <div class="issue-filters-field">
+                <label for="search-status">Status</label>
+                <select name="Status" id="search-status" class="form-select WorkOps-select-filter">
+                    <option value="">All statuses</option>
+                    @foreach (var s in Model.StatusOptions)
+                    {
+                        <option value="@s" selected="@(string.Equals(Model.Status, s, StringComparison.Ordinal) ? "selected" : null)">@Model.FormatStatus(s)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="issue-filters-field">
+                <label for="search-type">Type</label>
+                <select name="IssueType" id="search-type" class="form-select WorkOps-select-filter">
+                    <option value="">All types</option>
+                    @foreach (var t in Model.TypeOptions)
+                    {
+                        <option value="@t" selected="@(string.Equals(Model.IssueType, t, StringComparison.Ordinal) ? "selected" : null)">@t</option>
+                    }
+                </select>
+            </div>
+
+            <div class="issue-filters-actions">
+                <button type="submit" class="WorkOps-button WorkOps-button-primary">Search</button>
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Search/Index">Clear</a>
+            </div>
+        </div>
+    </form>
+
+    @if (!Model.ShouldRunSearch)
+    {
+        <p class="search-empty-hint page-muted">Enter a query or choose filters, then search.</p>
+    }
+    else if (Model.TotalCount == 0)
+    {
+        <p class="search-empty-hint page-muted">No issues matched your search.</p>
+    }
+    else
+    {
+        <div class="search-results-toolbar">
+            <p class="search-results-count page-muted mb-0">
+                @Model.TotalCount issue@(Model.TotalCount == 1 ? "" : "s") found
+                · Page @Model.PageNumber of @Model.TotalPages
+            </p>
+        </div>
+        <div class="table-responsive WorkOps-table-wrap">
+            <table class="WorkOps-table search-results-table">
+                <thead>
+                    <tr>
+                        <th scope="col" class="search-sort-header @(Model.IsSorted("key", "asc") || Model.IsSorted("key", "desc") ? "is-active" : string.Empty)">
+                            <a asp-page="/Search/Index"
+                               asp-route-Query="@Model.Query"
+                               asp-route-ProjectId="@Model.ProjectId"
+                               asp-route-Status="@Model.Status"
+                               asp-route-IssueType="@Model.IssueType"
+                               asp-route-PageNumber="1"
+                               asp-route-Sort="key"
+                               asp-route-SortDir="@Model.SortDirectionFor("key")">
+                                Key @if (Model.IsSorted("key", "asc")) { <span class="search-sort-indicator" aria-hidden="true">↑</span> } else if (Model.IsSorted("key", "desc")) { <span class="search-sort-indicator" aria-hidden="true">↓</span> }
+                            </a>
+                        </th>
+                        <th scope="col" class="search-sort-header @(Model.IsSorted("title", "asc") || Model.IsSorted("title", "desc") ? "is-active" : string.Empty)">
+                            <a asp-page="/Search/Index"
+                               asp-route-Query="@Model.Query"
+                               asp-route-ProjectId="@Model.ProjectId"
+                               asp-route-Status="@Model.Status"
+                               asp-route-IssueType="@Model.IssueType"
+                               asp-route-PageNumber="1"
+                               asp-route-Sort="title"
+                               asp-route-SortDir="@Model.SortDirectionFor("title")">
+                                Title @if (Model.IsSorted("title", "asc")) { <span class="search-sort-indicator" aria-hidden="true">↑</span> } else if (Model.IsSorted("title", "desc")) { <span class="search-sort-indicator" aria-hidden="true">↓</span> }
+                            </a>
+                        </th>
+                        <th scope="col" class="search-sort-header @(Model.IsSorted("project", "asc") || Model.IsSorted("project", "desc") ? "is-active" : string.Empty)">
+                            <a asp-page="/Search/Index"
+                               asp-route-Query="@Model.Query"
+                               asp-route-ProjectId="@Model.ProjectId"
+                               asp-route-Status="@Model.Status"
+                               asp-route-IssueType="@Model.IssueType"
+                               asp-route-PageNumber="1"
+                               asp-route-Sort="project"
+                               asp-route-SortDir="@Model.SortDirectionFor("project")">
+                                Project @if (Model.IsSorted("project", "asc")) { <span class="search-sort-indicator" aria-hidden="true">↑</span> } else if (Model.IsSorted("project", "desc")) { <span class="search-sort-indicator" aria-hidden="true">↓</span> }
+                            </a>
+                        </th>
+                        <th scope="col" class="search-sort-header @(Model.IsSorted("type", "asc") || Model.IsSorted("type", "desc") ? "is-active" : string.Empty)">
+                            <a asp-page="/Search/Index"
+                               asp-route-Query="@Model.Query"
+                               asp-route-ProjectId="@Model.ProjectId"
+                               asp-route-Status="@Model.Status"
+                               asp-route-IssueType="@Model.IssueType"
+                               asp-route-PageNumber="1"
+                               asp-route-Sort="type"
+                               asp-route-SortDir="@Model.SortDirectionFor("type")">
+                                Type @if (Model.IsSorted("type", "asc")) { <span class="search-sort-indicator" aria-hidden="true">↑</span> } else if (Model.IsSorted("type", "desc")) { <span class="search-sort-indicator" aria-hidden="true">↓</span> }
+                            </a>
+                        </th>
+                        <th scope="col" class="search-sort-header @(Model.IsSorted("status", "asc") || Model.IsSorted("status", "desc") ? "is-active" : string.Empty)">
+                            <a asp-page="/Search/Index"
+                               asp-route-Query="@Model.Query"
+                               asp-route-ProjectId="@Model.ProjectId"
+                               asp-route-Status="@Model.Status"
+                               asp-route-IssueType="@Model.IssueType"
+                               asp-route-PageNumber="1"
+                               asp-route-Sort="status"
+                               asp-route-SortDir="@Model.SortDirectionFor("status")">
+                                Status @if (Model.IsSorted("status", "asc")) { <span class="search-sort-indicator" aria-hidden="true">↑</span> } else if (Model.IsSorted("status", "desc")) { <span class="search-sort-indicator" aria-hidden="true">↓</span> }
+                            </a>
+                        </th>
+                        <th scope="col" class="search-sort-header @(Model.IsSorted("assignee", "asc") || Model.IsSorted("assignee", "desc") ? "is-active" : string.Empty)">
+                            <a asp-page="/Search/Index"
+                               asp-route-Query="@Model.Query"
+                               asp-route-ProjectId="@Model.ProjectId"
+                               asp-route-Status="@Model.Status"
+                               asp-route-IssueType="@Model.IssueType"
+                               asp-route-PageNumber="1"
+                               asp-route-Sort="assignee"
+                               asp-route-SortDir="@Model.SortDirectionFor("assignee")">
+                                Assignee @if (Model.IsSorted("assignee", "asc")) { <span class="search-sort-indicator" aria-hidden="true">↑</span> } else if (Model.IsSorted("assignee", "desc")) { <span class="search-sort-indicator" aria-hidden="true">↓</span> }
+                            </a>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody>
+                @foreach (var r in Model.Results)
+                {
+                    <tr>
+                        <td class="WorkOps-mono">
+                            <a class="WorkOps-link-strong" asp-page="/Issues/Details" asp-route-id="@r.Id">@r.IssueKey</a>
+                        </td>
+                        <td>
+                            <a class="WorkOps-link-strong" asp-page="/Issues/Details" asp-route-id="@r.Id">@r.Title</a>
+                        </td>
+                        <td class="WorkOps-mono">@r.ProjectKey</td>
+                        <td>@r.IssueType</td>
+                        <td>@Model.FormatStatus(r.Status)</td>
+                        <td>@r.Assignee</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+
+        @if (Model.TotalPages > 1)
+        {
+            <nav class="search-pagination" aria-label="Search results pages">
+                <a class="WorkOps-button WorkOps-button-secondary @(Model.PageNumber <= 1 ? "disabled" : string.Empty)"
+                   asp-page="/Search/Index"
+                   asp-route-Query="@Model.Query"
+                   asp-route-ProjectId="@Model.ProjectId"
+                   asp-route-Status="@Model.Status"
+                   asp-route-IssueType="@Model.IssueType"
+                   asp-route-PageNumber="@(Model.PageNumber - 1)"
+                   asp-route-Sort="@Model.Sort"
+                   asp-route-SortDir="@Model.SortDir">Previous</a>
+                <span class="search-pagination-label">Page @Model.PageNumber of @Model.TotalPages</span>
+                <a class="WorkOps-button WorkOps-button-secondary @(Model.PageNumber >= Model.TotalPages ? "disabled" : string.Empty)"
+                   asp-page="/Search/Index"
+                   asp-route-Query="@Model.Query"
+                   asp-route-ProjectId="@Model.ProjectId"
+                   asp-route-Status="@Model.Status"
+                   asp-route-IssueType="@Model.IssueType"
+                   asp-route-PageNumber="@(Model.PageNumber + 1)"
+                   asp-route-Sort="@Model.Sort"
+                   asp-route-SortDir="@Model.SortDir">Next</a>
+            </nav>
+        }
+    }
+</section>

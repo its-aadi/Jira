@@ -6,7 +6,7 @@
 @inject IWorkOpsRepository Repository
 @inject Microsoft.Extensions.Options.IOptions<TimesheetReminderOptions> TimesheetReminderOptions
 @{
-    // Pages set ViewData["LeftNav"] = kanban | projectList | create so the layout does not depend on route quirks.
+    // Pages set ViewData["LeftNav"] = kanban | create so the layout does not depend on route quirks.
     var leftNav = ViewData["LeftNav"] as string;
 
     var pathV = ViewContext.HttpContext.Request.Path.Value ?? string.Empty;
@@ -26,28 +26,24 @@
         pageKey = "dashboard";
     }
 
-    bool isNavKanban, isNavProjectList, isNavCreateIssue;
+    bool isNavKanban, isNavCreateIssue;
     var isNavHelp = routePage.Contains("Help", StringComparison.OrdinalIgnoreCase)
         || string.Equals(pathNoQuery, "/Help", StringComparison.OrdinalIgnoreCase);
     if (leftNav is not null)
     {
         isNavKanban = leftNav == "kanban";
-        isNavProjectList = leftNav == "projectList";
         isNavCreateIssue = leftNav == "create";
     }
     else
     {
         isNavKanban = string.Equals(pageKey, "dashboard", StringComparison.OrdinalIgnoreCase);
-        isNavProjectList = string.Equals(pathNoQuery, "/projects", StringComparison.OrdinalIgnoreCase)
-            || routePage.Contains("Projects/Index", StringComparison.OrdinalIgnoreCase)
-            || pathNoQuery.StartsWith("/Projects/WorkItems", StringComparison.OrdinalIgnoreCase)
-            || pathNoQuery.StartsWith("/Projects/Edit", StringComparison.OrdinalIgnoreCase);
         isNavCreateIssue = routePage.Contains("Issues/Create", StringComparison.OrdinalIgnoreCase)
             || pathNoQuery.StartsWith("/Issues/Create", StringComparison.OrdinalIgnoreCase);
     }
     var currentUserRole = User.FindFirstValue(ClaimTypes.Role) ?? WorkOps.Models.UserRoles.DefaultRoleCode;
     var canManageProjects = User.CanManageProjects();
     var canEditWorkItems = User.CanEditWorkItems();
+    var canViewReports = User.CanViewReports();
     var canManageUsers = User.CanManageUsers();
     var isAdmin = User.IsAdmin();
     var showTimesheet = User.Identity?.IsAuthenticated == true;
@@ -74,8 +70,17 @@
         || pathNoQuery.StartsWith("/Projects/Details", StringComparison.OrdinalIgnoreCase)
         || pathNoQuery.StartsWith("/Projects/Edit", StringComparison.OrdinalIgnoreCase)
         || pathNoQuery.StartsWith("/Projects/Workflow", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/Metadata", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/Integrations", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/Backlog", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/SprintBoard", StringComparison.OrdinalIgnoreCase)
+        || pathNoQuery.StartsWith("/Projects/Reports", StringComparison.OrdinalIgnoreCase)
         || (string.Equals(pageKey, "index", StringComparison.OrdinalIgnoreCase) && currentProjectId is not null);
-    var isProjectsGroupActive = isNavProjectList || isProjectPages;
+    var isProjectsGroupActive = isProjectPages;
+
+    bool IsActiveProjectPage(string segment, int projectId) =>
+        currentProjectId == projectId
+        && pathNoQuery.StartsWith($"/Projects/{segment}", StringComparison.OrdinalIgnoreCase);
     var isNavProjectAccess = leftNav == "projectAccess"
         || pathNoQuery.StartsWith("/Projects/Access", StringComparison.OrdinalIgnoreCase);
     var isNavAdminUsers = leftNav == "adminUsers"
@@ -200,6 +205,7 @@
 
         <nav class="project-nav">
             <a class="@(isNavKanban ? "active" : string.Empty)" asp-page="/Dashboard">Workspace</a>
+            <a class="@(string.Equals(pathNoQuery, "/Search", StringComparison.OrdinalIgnoreCase) ? "active" : string.Empty)" asp-page="/Search/Index">Search</a>
             <div class="project-nav-group">
                 <button type="button"
                         class="project-nav-toggle @(isProjectsGroupActive ? "active" : string.Empty)"
@@ -209,14 +215,51 @@
                     <span class="project-nav-toggle-caret" aria-hidden="true">&#9662;</span>
                 </button>
                 <div class="project-nav-children @(isProjectsGroupActive ? "is-open" : string.Empty)" data-projects-children="true">
-                    <a class="project-nav-child @(isNavProjectList ? "active" : string.Empty)" asp-page="/Projects/Index">List view</a>
                     @foreach (var p in sidebarProjects)
                     {
                         var isActiveProject = isProjectPages && currentProjectId == p.Id;
-                        <a class="project-nav-child @(isActiveProject ? "active" : string.Empty)"
-                           asp-page="/Projects/Details"
-                           asp-route-id="@p.Id"
-                           title="@p.Name">@p.Key &mdash; @p.Name</a>
+                        var isScrum = string.Equals(p.DeliveryModel, "Scrum", StringComparison.OrdinalIgnoreCase);
+                        <div class="project-nav-subgroup">
+                            <button type="button"
+                                    class="project-nav-toggle project-nav-child-toggle @(isActiveProject ? "active" : string.Empty)"
+                                    data-project-toggle="@p.Id"
+                                    aria-expanded="@(isActiveProject ? "true" : "false")">
+                                <span class="project-nav-child-label" title="@p.Name">@p.Key &mdash; @p.Name</span>
+                                <span class="project-nav-toggle-caret" aria-hidden="true">&#9662;</span>
+                            </button>
+                            <div class="project-nav-subchildren @(isActiveProject ? "is-open" : string.Empty)" data-project-children="@p.Id">
+                                <a class="project-nav-grandchild @(IsActiveProjectPage("Details", p.Id) ? "active" : string.Empty)"
+                                   asp-page="/Projects/Details"
+                                   asp-route-id="@p.Id">Overview</a>
+                                @if (isScrum)
+                                {
+                                    <a class="project-nav-grandchild @(IsActiveProjectPage("Backlog", p.Id) ? "active" : string.Empty)"
+                                       asp-page="/Projects/Backlog"
+                                       asp-route-id="@p.Id">Backlog</a>
+                                    <a class="project-nav-grandchild @(IsActiveProjectPage("SprintBoard", p.Id) ? "active" : string.Empty)"
+                                       asp-page="/Projects/SprintBoard"
+                                       asp-route-id="@p.Id">Sprint board</a>
+                                }
+                                @if (canViewReports)
+                                {
+                                    <a class="project-nav-grandchild @(IsActiveProjectPage("Reports", p.Id) ? "active" : string.Empty)"
+                                       asp-page="/Projects/Reports"
+                                       asp-route-id="@p.Id">Reports</a>
+                                }
+                                @if (canManageProjects)
+                                {
+                                    <a class="project-nav-grandchild @(IsActiveProjectPage("Workflow", p.Id) ? "active" : string.Empty)"
+                                       asp-page="/Projects/Workflow"
+                                       asp-route-id="@p.Id">Workflow</a>
+                                    <a class="project-nav-grandchild @(IsActiveProjectPage("Integrations", p.Id) ? "active" : string.Empty)"
+                                       asp-page="/Projects/Integrations"
+                                       asp-route-id="@p.Id">Integrations</a>
+                                    <a class="project-nav-grandchild @(IsActiveProjectPage("Metadata", p.Id) ? "active" : string.Empty)"
+                                       asp-page="/Projects/Metadata"
+                                       asp-route-id="@p.Id">Metadata</a>
+                                }
+                            </div>
+                        </div>
                     }
                 </div>
             </div>
@@ -253,11 +296,22 @@
         (function () {
             var toggle = document.querySelector('[data-projects-toggle="true"]');
             var children = document.querySelector('[data-projects-children="true"]');
-            if (!toggle || !children) return;
+            if (toggle && children) {
+                toggle.addEventListener('click', function () {
+                    var open = children.classList.toggle('is-open');
+                    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                });
+            }
 
-            toggle.addEventListener('click', function () {
-                var open = children.classList.toggle('is-open');
-                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            document.querySelectorAll('[data-project-toggle]').forEach(function (projectToggle) {
+                var projectId = projectToggle.getAttribute('data-project-toggle');
+                var subchildren = document.querySelector('[data-project-children="' + projectId + '"]');
+                if (!subchildren) return;
+
+                projectToggle.addEventListener('click', function () {
+                    var open = subchildren.classList.toggle('is-open');
+                    projectToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                });
             });
         })();
     </script>

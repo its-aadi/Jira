@@ -2,10 +2,10 @@ using WorkOps.Models;
 
 namespace WorkOps.Services;
 
-public interface IWorkOpsRepository
+public partial interface IWorkOpsRepository
 {
     Task InitializeAsync();
-    Task<WorkspaceDashboard> GetWorkspaceDashboardAsync(string? search, string? status);
+    Task<WorkspaceDashboard> GetWorkspaceDashboardAsync(string? search, string? status, bool includeUserAggregates = false);
     Task<IReadOnlyList<ProjectSummary>> GetProjectsListAsync();
     Task<ProjectBoard?> GetProjectBoardAsync(int projectId, int? filterAssigneeUserId = null);
     Task<int> CreateProjectAsync(ProjectCreateInput input);

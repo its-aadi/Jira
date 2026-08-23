@@ -1,0 +1,104 @@
+@page "/Projects/Reports/{id:int}"
+@model WorkOps.Pages.Projects.ReportsModel
+@{
+    ViewData["Title"] = Model.Project is null ? "Reports" : $"{Model.Project.Name} Reports";
+    ViewData["LeftNav"] = "projectList";
+}
+
+@if (Model.Project is null)
+{
+    <section class="board-page"><h1>Project not found</h1></section>
+}
+else
+{
+    <section class="board-page projects-list-page">
+        <div class="breadcrumbs-row">
+            <a asp-page="/Dashboard">Workspace</a>
+            <span>/</span>
+            <a asp-page="/Projects/Details" asp-route-id="@Model.Project.Id">@Model.Project.Name</a>
+            <span>/</span>
+            <span>Reports</span>
+        </div>
+
+        <header class="board-header">
+            <div>
+                <h1>Project reports</h1>
+                <p class="page-muted">Burndown for the active sprint and velocity across closed sprints for <strong>@Model.Project.Name</strong>.</p>
+            </div>
+            <div class="board-header-actions d-flex gap-2 flex-wrap">
+                <partial name="_BackButton" model="Model.BackNavigationUrl" />
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Projects/SprintBoard" asp-route-id="@Model.Project.Id">Sprint board</a>
+            </div>
+        </header>
+
+        <div class="create-form-card mt-3">
+            <h2 class="h5">Sprint burndown</h2>
+            @if (Model.ActiveSprint is null)
+            {
+                <p class="page-muted mb-0">No sprint data available yet.</p>
+            }
+            else
+            {
+                <p class="page-muted">Sprint: <strong>@Model.ActiveSprint.Name</strong> (@Model.ActiveSprint.Status)</p>
+                @if (Model.Burndown.Count == 0)
+                {
+                    <p class="page-muted mb-0">No burndown points recorded for this sprint.</p>
+                }
+                else
+                {
+                    <div class="table-responsive WorkOps-table-wrap">
+                        <table class="WorkOps-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Date</th>
+                                    <th scope="col" class="text-end">Remaining points</th>
+                                    <th scope="col" class="text-end">Remaining issues</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                            @foreach (var point in Model.Burndown)
+                            {
+                                <tr>
+                                    <td>@point.Date.ToString("dd MMM yyyy")</td>
+                                    <td class="text-end">@point.RemainingPoints</td>
+                                    <td class="text-end">@point.RemainingIssues</td>
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            }
+        </div>
+
+        <div class="create-form-card mt-4">
+            <h2 class="h5">Velocity</h2>
+            @if (Model.Velocity.Count == 0)
+            {
+                <p class="page-muted mb-0">Complete sprints to build velocity history.</p>
+            }
+            else
+            {
+                <div class="table-responsive WorkOps-table-wrap">
+                    <table class="WorkOps-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Sprint</th>
+                                <th scope="col" class="text-end">Completed points</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        @foreach (var point in Model.Velocity)
+                        {
+                            <tr>
+                                <td>@point.SprintName</td>
+                                <td class="text-end">@point.CompletedPoints</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </section>
+}
