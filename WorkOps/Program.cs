@@ -136,11 +136,22 @@ app.Use(async (context, next) =>
     {
         var path = context.Request.Path.Value ?? string.Empty;
         var user = context.User;
-        if (path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase) &&
-            !user.CanManageUsers())
+        if (path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase))
         {
-            context.Response.Redirect("/Dashboard");
-            return;
+            var isPlatformAdminPath =
+                path.StartsWith("/admin/organizations", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/admin/plans", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/admin/features", StringComparison.OrdinalIgnoreCase);
+
+            var allowed = isPlatformAdminPath
+                ? user.CanManageOrganizations()
+                : user.CanManageUsers();
+
+            if (!allowed)
+            {
+                context.Response.Redirect("/Dashboard");
+                return;
+            }
         }
 
         if ((path.StartsWith("/projects/create", StringComparison.OrdinalIgnoreCase) ||
@@ -177,7 +188,7 @@ app.MapGet("/api/timesheets/reminder", async (HttpContext http, IWorkOpsReposito
             return Results.Unauthorized();
         }
 
-        if (http.User.IsAdmin())
+        if (http.User.IsExemptFromTimesheetReminder())
         {
             return Results.Json(new
             {
@@ -511,7 +522,7 @@ app.MapPost("/api/integrations/slack/notify", async (SlackNotifyRequest request)
 app.MapGet("/", (HttpContext http) =>
     http.User?.Identity?.IsAuthenticated == true
         ? Results.Redirect("/Dashboard")
-        : Results.Redirect("/login"))
+        : Results.Redirect("/home"))
     .AllowAnonymous();
 
 app.MapStaticAssets().AllowAnonymous();

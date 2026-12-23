@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - WorkOps</title>
+    <link rel="icon" href="~/images/workops-icon.svg" type="image/svg+xml" asp-append-version="true" />
+    <link rel="icon" href="~/favicon.ico" sizes="32x32" asp-append-version="true" />
+    <link rel="icon" href="~/favicon-32x32.png" type="image/png" sizes="32x32" asp-append-version="true" />
+    <link rel="icon" href="~/favicon-16x16.png" type="image/png" sizes="16x16" asp-append-version="true" />
+    <link rel="apple-touch-icon" href="~/apple-touch-icon.png" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/landing.css" asp-append-version="true" />
+</head>
+<body class="lp-body">
+    @RenderBody()
+    <script src="~/js/landing.js" asp-append-version="true"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

@@ -4,6 +4,7 @@ namespace WorkOps.Models;
 
 public enum DashboardPersona
 {
+    BusinessAdmin,
     Admin,
     ProjectAdmin,
     Contributor,
@@ -47,6 +48,138 @@ public sealed class WorkspaceDashboardKpis
     public int ActiveUserCount { get; init; }
     public int InactiveUserCount { get; init; }
     public IReadOnlyList<NamedCount> UsersByRole { get; init; } = [];
+
+    /// <summary>Platform KPIs for Business Admin (super admin).</summary>
+    public int PendingOrgCount { get; init; }
+    public int ActiveOrgCount { get; init; }
+    public int SuspendedOrgCount { get; init; }
+    public int RejectedOrgCount { get; init; }
+    public int TotalOrgCount { get; init; }
+    public int PlatformUserCount { get; init; }
+    public int PlatformProjectCount { get; init; }
+    public int NewOrgsLast30Days { get; init; }
+    public int NewOrgsLast7Days { get; init; }
+    public int AgingPendingOrgCount { get; init; }
+    public int OrgsWithCustomFeatures { get; init; }
+    public IReadOnlyList<NamedCount> OrgsByStatus { get; init; } = [];
+    public IReadOnlyList<NamedCount> FeatureAdoption { get; init; } = [];
+    public IReadOnlyList<NamedCount> NewOrgsByWeek { get; init; } = [];
+}
+
+public static class AppFeatureCodes
+{
+    public const string Timesheets = "Timesheets";
+    public const string Trackers = "Trackers";
+    public const string SprintBoard = "SprintBoard";
+    public const string Integrations = "Integrations";
+    public const string Reports = "Reports";
+    public const string Automation = "Automation";
+}
+
+public static class SubscriptionPlanCodes
+{
+    public const string Starter = "Starter";
+    public const string Growth = "Growth";
+    public const string Enterprise = "Enterprise";
+}
+
+public sealed class AppFeatureItem
+{
+    public string Code { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public bool DefaultEnabled { get; init; }
+    public bool IsActive { get; init; } = true;
+}
+
+public sealed class OrgFeatureEntitlementItem
+{
+    public string FeatureCode { get; init; } = string.Empty;
+    public string FeatureName { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public bool DefaultEnabled { get; init; }
+    public bool IsEnabled { get; init; }
+    /// <summary>Plan baseline (true when the org's subscription plan includes this feature).</summary>
+    public bool IncludedInPlan { get; init; }
+    /// <summary><c>Plan</c> when using live plan membership; <c>Override</c> when an org entitlement row exists.</summary>
+    public string Source { get; init; } = "Plan";
+}
+
+public sealed class SubscriptionPlanItem
+{
+    public int Id { get; init; }
+    public string Code { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public bool IsActive { get; init; } = true;
+    public int SortOrder { get; init; }
+    public int FeatureCount { get; init; }
+    public string? Tagline { get; init; }
+    public string? PriceAmount { get; init; }
+    public string? PricePeriod { get; init; }
+    public string? SeatNote { get; init; }
+    public bool IsFeatured { get; init; }
+    public string? BadgeText { get; init; }
+    public IReadOnlyList<AppFeatureItem> Features { get; init; } = [];
+}
+
+public sealed class SubscriptionPlanDetail
+{
+    public int Id { get; init; }
+    public string Code { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public bool IsActive { get; init; } = true;
+    public int SortOrder { get; init; }
+    public string? Tagline { get; init; }
+    public string? PriceAmount { get; init; }
+    public string? PricePeriod { get; init; }
+    public string? SeatNote { get; init; }
+    public bool IsFeatured { get; init; }
+    public string? BadgeText { get; init; }
+    public IReadOnlyList<string> FeatureCodes { get; init; } = [];
+    public IReadOnlyList<AppFeatureItem> Features { get; init; } = [];
+}
+
+public sealed class SubscriptionPlanInput
+{
+    [Required, StringLength(40)]
+    public string Code { get; set; } = string.Empty;
+
+    [Required, StringLength(120)]
+    public string Name { get; set; } = string.Empty;
+
+    [StringLength(400)]
+    public string? Description { get; set; }
+
+    public bool IsActive { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    [StringLength(240)]
+    [Display(Name = "Tagline")]
+    public string? Tagline { get; set; }
+
+    [StringLength(40)]
+    [Display(Name = "Price amount")]
+    public string? PriceAmount { get; set; }
+
+    [StringLength(40)]
+    [Display(Name = "Price period")]
+    public string? PricePeriod { get; set; }
+
+    [StringLength(160)]
+    [Display(Name = "Seat note")]
+    public string? SeatNote { get; set; }
+
+    [Display(Name = "Featured")]
+    public bool IsFeatured { get; set; }
+
+    [StringLength(60)]
+    [Display(Name = "Badge text")]
+    public string? BadgeText { get; set; }
+
+    public List<string> FeatureCodes { get; set; } = [];
 }
 
 public sealed class NamedCount
@@ -735,6 +868,7 @@ public sealed class PagedUsersResult
 /// <summary>Known role codes for seed/sample data only. Assigned roles come from <c>Roles</c> (<see cref="RoleListItem"/>).</summary>
 public static class UserRoles
 {
+    public const string BusinessAdmin = "BusinessAdmin";
     public const string Admin = "Admin";
     public const string ProjectAdmin = "ProjectAdmin";
     public const string Contributor = "Contributor";
@@ -742,6 +876,105 @@ public static class UserRoles
 
     /// <summary>Matches seeded default when no role applies; corresponds to role code in <c>Roles</c>.</summary>
     public const string DefaultRoleCode = ReadOnly;
+}
+
+public static class OrganizationStatuses
+{
+    public const string Pending = "Pending";
+    public const string Active = "Active";
+    public const string Rejected = "Rejected";
+    public const string Suspended = "Suspended";
+}
+
+public sealed class OrgRegistrationInput
+{
+    [Required, StringLength(120)]
+    [Display(Name = "Organization name")]
+    public string Name { get; set; } = string.Empty;
+
+    [StringLength(100)]
+    [Display(Name = "Domain")]
+    public string? Domain { get; set; }
+
+    [Required, EmailAddress, StringLength(200)]
+    [Display(Name = "Contact email")]
+    public string ContactEmail { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
+    [Display(Name = "Admin first name")]
+    public string AdminFirstName { get; set; } = string.Empty;
+
+    [Required, StringLength(80)]
+    [Display(Name = "Admin last name")]
+    public string AdminLastName { get; set; } = string.Empty;
+
+    [Required, StringLength(100, MinimumLength = 8)]
+    [DataType(DataType.Password)]
+    [Display(Name = "Password")]
+    public string Password { get; set; } = string.Empty;
+
+    [Required, DataType(DataType.Password)]
+    [Compare(nameof(Password))]
+    [Display(Name = "Confirm password")]
+    public string ConfirmPassword { get; set; } = string.Empty;
+
+    [Range(typeof(bool), "true", "true", ErrorMessage = "Please accept the terms to continue.")]
+    [Display(Name = "I agree to the workspace terms")]
+    public bool AcceptTerms { get; set; }
+
+    [Range(1, int.MaxValue, ErrorMessage = "Select a subscription plan.")]
+    [Display(Name = "Subscription plan")]
+    public int PlanId { get; set; }
+}
+
+public sealed class OrganizationListItem
+{
+    public int Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string? Domain { get; init; }
+    public string ContactEmail { get; init; } = string.Empty;
+    public string Status { get; init; } = OrganizationStatuses.Pending;
+    public DateTime CreatedUtc { get; init; }
+    public DateTime? ApprovedUtc { get; init; }
+    public string? PendingAdminName { get; init; }
+    public string? PendingAdminEmail { get; init; }
+    public int? PlanId { get; init; }
+    public string? PlanName { get; init; }
+    public string? PlanCode { get; init; }
+}
+
+public sealed class OrganizationDetail
+{
+    public int Id { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public string? Domain { get; init; }
+    public string ContactEmail { get; init; } = string.Empty;
+    public string? LogoUrl { get; init; }
+    public string Status { get; init; } = OrganizationStatuses.Pending;
+    public string? RejectionNote { get; init; }
+    public DateTime CreatedUtc { get; init; }
+    public DateTime? ApprovedUtc { get; init; }
+    public string? ApprovedByName { get; init; }
+    public string? PendingAdminFirstName { get; init; }
+    public string? PendingAdminLastName { get; init; }
+    public string? PendingAdminEmail { get; init; }
+    public int? PlanId { get; init; }
+    public string? PlanName { get; init; }
+    public string? PlanCode { get; init; }
+    public int UserCount { get; init; }
+    public int ProjectCount { get; init; }
+    public IReadOnlyList<UserListItem> Users { get; init; } = [];
+    public IReadOnlyList<ProjectSummary> Projects { get; init; } = [];
+}
+
+public sealed class UserLoginContext
+{
+    public int UserId { get; init; }
+    public string Email { get; init; } = string.Empty;
+    public string Role { get; init; } = UserRoles.DefaultRoleCode;
+    public int? OrgId { get; init; }
+    public string? OrgStatus { get; init; }
+    public string? OrgName { get; init; }
 }
 
 /// <summary>Roles from <c>Roles</c> master for UI (onboarding).</summary>

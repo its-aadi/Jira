@@ -10,6 +10,9 @@ public static class AuthCookies
 
     public const string Remember = "WorkOpsRemember";
 
+    /// <summary>Business Admin org-context switch (impersonation scope).</summary>
+    public const string OrgContext = "WorkOps.OrgContext";
+
     public static bool IsRememberMeFromRequest(HttpRequest request) =>
         request.Cookies.TryGetValue(Remember, out var v) && v == "1";
 }

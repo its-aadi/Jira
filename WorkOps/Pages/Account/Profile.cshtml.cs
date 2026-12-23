@@ -9,52 +9,119 @@ namespace WorkOps.Pages.Account;
 [Authorize]
 public class ProfileModel : PageModel
 {
-    public sealed record PermissionView(string Code, string Title, string Description);
+    private readonly IWorkOpsRepository _repository;
+
+    public ProfileModel(IWorkOpsRepository repository)
+    {
+        _repository = repository;
+    }
 
     public string? Email { get; private set; }
     public string? UserId { get; private set; }
+    public string FirstName { get; private set; } = string.Empty;
+    public string LastName { get; private set; } = string.Empty;
+    public string FullName { get; private set; } = "Your profile";
+    public string Designation { get; private set; } = string.Empty;
     public string Role { get; private set; } = UserRoles.DefaultRoleCode;
-    public string? SessionId { get; private set; }
-    public IReadOnlyList<string> Permissions { get; private set; } = [];
-    public IReadOnlyList<PermissionView> PermissionViews { get; private set; } = [];
+    public string RoleLabel { get; private set; } = UserRoles.DefaultRoleCode;
+    public string Initials { get; private set; } = "?";
+    public bool IsActive { get; private set; } = true;
+    public OrganizationDetail? Organization { get; private set; }
+    public bool IsBusinessAdmin { get; private set; }
+    public bool HasOrgContext { get; private set; }
 
-    public void OnGet()
+    public async Task OnGetAsync()
     {
         Email = User.FindFirst(ClaimTypes.Email)?.Value;
         UserId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         Role = User.FindFirst(ClaimTypes.Role)?.Value ?? UserRoles.DefaultRoleCode;
-        SessionId = User.FindFirst(JwtClaims.SessionId)?.Value;
-        Permissions = User.FindAll(PermissionClaimTypes.Permission)
-            .Select(c => c.Value)
-            .Where(v => !string.IsNullOrWhiteSpace(v))
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(v => v)
-            .ToList();
+        RoleLabel = FormatRole(Role);
+        IsBusinessAdmin = User.IsBusinessAdmin();
 
-        PermissionViews = Permissions.Select(MapPermission).ToList();
+        if (int.TryParse(UserId, out var id) && id > 0)
+        {
+            var profile = await _repository.GetUserProfileByIdAsync(id);
+            if (profile is not null)
+            {
+                FirstName = profile.FirstName.Trim();
+                LastName = profile.LastName.Trim();
+                Designation = profile.Designation.Trim();
+                Email = string.IsNullOrWhiteSpace(profile.Email) ? Email : profile.Email;
+                Role = profile.Role;
+                RoleLabel = FormatRole(profile.Role);
+                IsActive = profile.IsActive;
+            }
+        }
+
+        FullName = BuildFullName(FirstName, LastName, Email);
+        Initials = BuildInitials(FirstName, LastName, Email);
+
+        var orgId = User.GetOrgId();
+        if (orgId is null
+            && IsBusinessAdmin
+            && Request.Cookies.TryGetValue(AuthCookies.OrgContext, out var ctx)
+            && int.TryParse(ctx, out var ctxOrgId)
+            && ctxOrgId > 0)
+        {
+            orgId = ctxOrgId;
+        }
+
+        if (orgId is int oid)
+        {
+            Organization = await _repository.GetOrganizationAsync(oid);
+            HasOrgContext = Organization is not null;
+        }
     }
 
-    private static PermissionView MapPermission(string code) => code switch
+    private static string FormatRole(string role) => role switch
     {
-        PermissionCodes.UsersManage => new PermissionView(
-            code,
-            "Manage users",
-            "Can onboard users, edit user accounts, and manage user access."),
-        PermissionCodes.ProjectsManage => new PermissionView(
-            code,
-            "Manage projects",
-            "Can create and configure projects, including workflows and project settings."),
-        PermissionCodes.WorkItemsEdit => new PermissionView(
-            code,
-            "Edit work items",
-            "Can create and update issues, comments, and attachments."),
-        PermissionCodes.ReportsView => new PermissionView(
-            code,
-            "View reports",
-            "Can access dashboards and reporting insights."),
-        _ => new PermissionView(
-            code,
-            code,
-            "Custom permission from the database.")
+        UserRoles.BusinessAdmin => "Business Admin",
+        UserRoles.Admin => "Organization Admin",
+        UserRoles.ProjectAdmin => "Project Admin",
+        UserRoles.Contributor => "Contributor",
+        UserRoles.ReadOnly => "Viewer",
+        _ => role
     };
+
+    private static string BuildFullName(string firstName, string lastName, string? email)
+    {
+        var name = $"{firstName} {lastName}".Trim();
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            return name;
+        }
+
+        return string.IsNullOrWhiteSpace(email) ? "Your profile" : email;
+    }
+
+    private static string BuildInitials(string firstName, string lastName, string? email)
+    {
+        if (!string.IsNullOrWhiteSpace(firstName) && !string.IsNullOrWhiteSpace(lastName))
+        {
+            return $"{char.ToUpperInvariant(firstName[0])}{char.ToUpperInvariant(lastName[0])}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(firstName))
+        {
+            return firstName.Length >= 2
+                ? firstName[..2].ToUpperInvariant()
+                : firstName.ToUpperInvariant();
+        }
+
+        var local = email?.Split('@').FirstOrDefault()?.Trim();
+        if (string.IsNullOrWhiteSpace(local))
+        {
+            return "?";
+        }
+
+        var parts = local.Split(['.', '-', '_'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2)
+        {
+            return $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[1][0])}";
+        }
+
+        return local.Length >= 2
+            ? local[..2].ToUpperInvariant()
+            : local.ToUpperInvariant();
+    }
 }

@@ -33,6 +33,11 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnGetAsync()
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.Timesheets) is { } blocked)
+        {
+            return blocked;
+        }
+
         if (User.IsAdmin())
         {
             return RedirectToPage("/Timesheets/Team");
@@ -56,6 +61,11 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostAsync()
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.Timesheets) is { } blocked)
+        {
+            return blocked;
+        }
+
         if (User.IsAdmin())
         {
             return RedirectToPage("/Timesheets/Team");

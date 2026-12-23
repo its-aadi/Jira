@@ -45,6 +45,11 @@ public class TeamModel : PageModel
 
     public async Task<IActionResult> OnGetAsync()
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.Timesheets) is { } blocked)
+        {
+            return blocked;
+        }
+
         var userId = GetCurrentUserId();
         if (userId is null)
         {
@@ -64,6 +69,11 @@ public class TeamModel : PageModel
 
     public async Task<IActionResult> OnGetExportAsync([FromQuery] DateTime dateFrom, [FromQuery] DateTime dateTo)
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.Timesheets) is { } blocked)
+        {
+            return blocked;
+        }
+
         var userId = GetCurrentUserId();
         if (userId is null)
         {

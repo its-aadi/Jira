@@ -68,4 +68,25 @@ public partial interface IWorkOpsRepository
     Task<string?> GetUserTotpSecretAsync(int userId);
     Task SetUserBackupCodesAsync(int userId, string? codesJson);
     Task<string?> GetUserBackupCodesAsync(int userId);
+
+    Task<int> RegisterOrganizationAsync(OrgRegistrationInput input);
+    Task<IReadOnlyList<OrganizationListItem>> GetOrganizationsAsync(string? status = null);
+    Task<OrganizationDetail?> GetOrganizationAsync(int organizationId);
+    Task ApproveOrganizationAsync(int organizationId);
+    Task RejectOrganizationAsync(int organizationId, string? rejectionNote);
+    Task SetOrganizationStatusAsync(int organizationId, string status);
+    Task<UserLoginContext?> GetUserLoginContextByEmailAsync(string email);
+    Task<IReadOnlyList<AppFeatureItem>> GetAppFeaturesAsync();
+    Task UpdateAppFeatureAsync(string code, bool defaultEnabled, bool isActive);
+    Task<IReadOnlyList<OrgFeatureEntitlementItem>> GetOrgFeatureEntitlementsAsync(int organizationId);
+    Task SetOrgFeatureEntitlementAsync(int organizationId, string featureCode, bool isEnabled);
+    Task<bool> OrganizationHasFeatureAsync(int organizationId, string featureCode);
+
+    Task<IReadOnlyList<SubscriptionPlanItem>> GetSubscriptionPlansAsync(bool activeOnly = false);
+    Task<SubscriptionPlanDetail?> GetSubscriptionPlanAsync(int planId);
+    Task<SubscriptionPlanItem?> GetRecommendedPlanForFeatureAsync(string featureCode);
+    Task<int> CreateSubscriptionPlanAsync(SubscriptionPlanInput input);
+    Task UpdateSubscriptionPlanAsync(int planId, SubscriptionPlanInput input);
+    Task ApplyPlanEntitlementsAsync(int organizationId, int planId);
+    Task SetOrganizationPlanAsync(int organizationId, int planId);
 }

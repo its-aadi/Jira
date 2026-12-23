@@ -1,0 +1,215 @@
+@page "/home"
+@model WorkOps.Pages.HomeModel
+@{
+    ViewData["Title"] = "Home";
+    Layout = "_LandingLayout";
+}
+
+<div class="lp-page" data-lp-deck>
+    <header class="lp-nav">
+        <a class="lp-brand" asp-page="/Home" aria-label="WorkOps home">
+            <img class="lp-brand-mark" src="~/images/workops-icon.svg" alt="" aria-hidden="true" asp-append-version="true" />
+            <span class="lp-brand-name">WorkOps</span>
+        </a>
+        <div class="lp-nav-actions">
+            <a class="lp-btn lp-btn-ghost" asp-page="/Auth/Login">Log in</a>
+            <a class="lp-btn lp-btn-primary" asp-page="/Register">Start free</a>
+        </div>
+    </header>
+
+    <section class="lp-hero">
+        <div class="lp-hero-inner">
+            <span class="lp-hero-brand">Work<em>Ops</em></span>
+            <h1 class="lp-hero-title">Keep projects, people, and hours in one place.</h1>
+            <p class="lp-hero-sub">
+                WorkOps helps your organization run boards, sprints, and timesheets together —
+                so delivery stays visible from kickoff to close.
+            </p>
+            <div class="lp-hero-ctas">
+                <a class="lp-btn lp-btn-primary lp-btn-lg" asp-page="/Register">Register your organization</a>
+                <a class="lp-btn lp-btn-outline lp-btn-lg" asp-page="/Auth/Login">I already have an account</a>
+            </div>
+        </div>
+    </section>
+
+    <section class="lp-demo" aria-label="Product preview">
+        <div class="lp-stage-wrap" tabindex="0" aria-label="WorkOps product slides. Use arrow keys to change slides.">
+            <div class="lp-slide-frame">
+                <div class="lp-stage-slides">
+                    <article class="lp-stage-slide is-active" data-slide="0" aria-hidden="false">
+                        <div class="lp-stage-visual" aria-hidden="true">
+                            <img src="~/images/landing/canvas-cover.svg" asp-append-version="true" alt="" />
+                        </div>
+                        <div class="lp-stage-scrim" aria-hidden="true"></div>
+                        <div class="lp-stage-content">
+                            <span class="lp-stage-kicker">Overview</span>
+                            <h2 class="lp-stage-title">Your team’s work, <em>at a glance</em>.</h2>
+                            <p class="lp-stage-copy">Dashboards, projects, and progress in a single workspace your whole org can trust.</p>
+                        </div>
+                    </article>
+                    <article class="lp-stage-slide" data-slide="1" aria-hidden="true">
+                        <div class="lp-stage-visual" aria-hidden="true">
+                            <img src="~/images/landing/canvas-board.svg" asp-append-version="true" alt="" />
+                        </div>
+                        <div class="lp-stage-scrim" aria-hidden="true"></div>
+                        <div class="lp-stage-content">
+                            <span class="lp-stage-kicker">Project boards</span>
+                            <h2 class="lp-stage-title">Move work from backlog to done.</h2>
+                            <p class="lp-stage-copy">Kanban columns, sprints, and issue detail — built for day-to-day delivery, not busywork.</p>
+                        </div>
+                    </article>
+                    <article class="lp-stage-slide" data-slide="2" aria-hidden="true">
+                        <div class="lp-stage-visual" aria-hidden="true">
+                            <img src="~/images/landing/canvas-timesheet.svg" asp-append-version="true" alt="" />
+                        </div>
+                        <div class="lp-stage-scrim" aria-hidden="true"></div>
+                        <div class="lp-stage-content">
+                            <span class="lp-stage-kicker">Timesheets</span>
+                            <h2 class="lp-stage-title">Hours that match the work.</h2>
+                            <p class="lp-stage-copy">Log time against real issues so capacity, billing, and status always line up.</p>
+                        </div>
+                    </article>
+                    <article class="lp-stage-slide" data-slide="3" aria-hidden="true">
+                        <div class="lp-stage-visual" aria-hidden="true">
+                            <img src="~/images/landing/canvas-plans.svg" asp-append-version="true" alt="" />
+                        </div>
+                        <div class="lp-stage-scrim" aria-hidden="true"></div>
+                        <div class="lp-stage-content">
+                            <span class="lp-stage-kicker">Subscription plans</span>
+                            <h2 class="lp-stage-title">Grow into the features you need.</h2>
+                            <p class="lp-stage-copy">Start lean, then unlock reports, integrations, and more as your organization scales.</p>
+                        </div>
+                    </article>
+                </div>
+            </div>
+
+            <div class="lp-stage-chrome">
+                <span class="lp-stage-counter"><span data-lp-current>01</span> / <span data-lp-total>04</span></span>
+                <div class="lp-stage-arrows">
+                    <button type="button" class="lp-arrow" data-lp-prev aria-label="Previous slide">←</button>
+                    <button type="button" class="lp-arrow" data-lp-next aria-label="Next slide">→</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="lp-section">
+        <h2 class="lp-section-title">From signup to a live board in three steps.</h2>
+        <p class="lp-section-lead">WorkOps is multi-tenant by design. Register once, get approved, and invite your team.</p>
+
+        <div class="lp-steps">
+            <article class="lp-step">
+                <span class="lp-step-index"><span>01</span> · register</span>
+                <h3>Create your organization</h3>
+                <p>Share company details and your admin account. We’ll review the request before activation.</p>
+                <div class="lp-step-code">register → under review<br /><span class="ok">✓</span> admin ready after approval</div>
+            </article>
+            <article class="lp-step">
+                <span class="lp-step-index"><span>02</span> · organize</span>
+                <h3>Set up projects and people</h3>
+                <p>Add projects, assign roles, and put work on the board so everyone sees the same truth.</p>
+                <div class="lp-step-code">projects · users · board<br /><span class="ok">✓</span> team can collaborate</div>
+            </article>
+            <article class="lp-step">
+                <span class="lp-step-index"><span>03</span> · deliver</span>
+                <h3>Track time and outcomes</h3>
+                <p>Run sprints, capture timesheets, and open reports when your plan includes them.</p>
+                <div class="lp-step-code">sprints · timesheets · reports<br /><span class="ok">✓</span> delivery stays measurable</div>
+            </article>
+        </div>
+    </section>
+
+    <section class="lp-section" style="padding-top:0;">
+        <h2 class="lp-section-title">Choose the plan that fits your org.</h2>
+        <p class="lp-section-lead">
+            Prices are per organization, billed monthly after approval.
+            Every plan includes projects, boards, and user management — higher tiers unlock more of the platform.
+        </p>
+
+        <div class="lp-plans">
+            @if (Model.Plans.Count == 0)
+            {
+                <p class="lp-section-lead">Plans will appear here once the platform administrator publishes them.</p>
+            }
+            else
+            {
+                @foreach (var plan in Model.Plans)
+                {
+                    var included = plan.Features
+                        .Select(f => f.Code)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    <article class="lp-plan @(plan.IsFeatured ? "is-featured" : null)">
+                        @if (!string.IsNullOrWhiteSpace(plan.BadgeText))
+                        {
+                            <span class="lp-plan-badge">@plan.BadgeText</span>
+                        }
+                        <header class="lp-plan-head">
+                            <span class="lp-plan-name">@plan.Name</span>
+                            @if (!string.IsNullOrWhiteSpace(plan.Tagline))
+                            {
+                                <p class="lp-plan-tagline">@plan.Tagline</p>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(plan.Description))
+                            {
+                                <p class="lp-plan-tagline">@plan.Description</p>
+                            }
+                        </header>
+                        @if (!string.IsNullOrWhiteSpace(plan.PriceAmount) || !string.IsNullOrWhiteSpace(plan.PricePeriod))
+                        {
+                            <div class="lp-plan-price">
+                                @if (!string.IsNullOrWhiteSpace(plan.PriceAmount))
+                                {
+                                    <span class="lp-plan-amount">@plan.PriceAmount</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(plan.PricePeriod))
+                                {
+                                    <span class="lp-plan-period">@plan.PricePeriod</span>
+                                }
+                            </div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(plan.SeatNote))
+                        {
+                            <p class="lp-plan-seat">@plan.SeatNote</p>
+                        }
+                        <ul class="lp-plan-features">
+                            <li>Projects, boards, and issue tracking</li>
+                            <li>Invite teammates and assign roles</li>
+                            @foreach (var feature in Model.CatalogFeatures)
+                            {
+                                var isIncluded = included.Contains(feature.Code);
+                                <li class="@(isIncluded ? null : "is-muted")">
+                                    @(isIncluded ? feature.Name : $"{feature.Name} not included")
+                                </li>
+                            }
+                        </ul>
+                        <a class="lp-btn @(plan.IsFeatured ? "lp-btn-primary" : "lp-btn-outline") lp-plan-cta"
+                           asp-page="/Register"
+                           asp-route-plan="@plan.Code">
+                            @(plan.IsFeatured ? $"Choose {plan.Name}" : $"Start with {plan.Name}")
+                        </a>
+                    </article>
+                }
+            }
+        </div>
+    </section>
+
+    <section class="lp-cta">
+        <div class="lp-cta-panel">
+            <h2>Ready to run delivery in WorkOps?</h2>
+            <p>Register your organization today. After approval, sign in and open your first project board.</p>
+            <div class="lp-cta-actions">
+                <a class="lp-btn lp-btn-primary lp-btn-lg" asp-page="/Register">Register organization</a>
+                <a class="lp-btn lp-btn-outline lp-btn-lg" asp-page="/Auth/Login">Log in</a>
+            </div>
+        </div>
+    </section>
+
+    <footer class="lp-footer">
+        <span>&copy; @DateTime.UtcNow.Year WorkOps</span>
+        <div class="lp-footer-links">
+            <a asp-page="/Privacy">Privacy</a>
+            <a asp-page="/Auth/Login">Log in</a>
+            <a asp-page="/Register">Register</a>
+        </div>
+    </footer>
+</div>

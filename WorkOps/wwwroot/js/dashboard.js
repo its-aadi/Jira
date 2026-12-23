@@ -509,6 +509,10 @@
     const myDue = parseJson('dash-data-my-due');
     const myProject = parseJson('dash-data-my-project');
     const myActivity = parseJson('dash-data-my-activity');
+    const orgsByStatus = parseJson('dash-data-orgs-by-status');
+    const featureAdoption = parseJson('dash-data-feature-adoption');
+    const newOrgs = parseJson('dash-data-new-orgs');
+    const signupPulse = parseJson('dash-data-signup-pulse');
 
     if (usersByRole?.labels?.length) renderBar('chart-users-by-role', usersByRole, roleColors, false, 0);
     if (openDone?.labels?.length) renderDoughnut('chart-open-done', openDone, 1);
@@ -526,6 +530,10 @@
     if (myDue?.labels?.length) renderSegmentDoughnut('chart-my-due', myDue, dueColors, 5);
     if (myProject?.labels?.length) renderBar('chart-my-project', myProject, projectColors, true, 6);
     if (myActivity?.labels?.length) renderLine('chart-my-activity', myActivity, 7);
+    if (orgsByStatus?.labels?.length) renderSegmentDoughnut('chart-orgs-by-status', orgsByStatus, roleColors, 0, 'orgs');
+    if (signupPulse?.labels?.length) renderBar('chart-signup-pulse', signupPulse, projectColors, false, 1);
+    if (newOrgs?.labels?.length) renderLine('chart-new-orgs', newOrgs, 2);
+    if (featureAdoption?.labels?.length) renderBar('chart-feature-adoption', featureAdoption, projectColors, true, 3);
   }
 
   if (document.readyState === 'loading') {

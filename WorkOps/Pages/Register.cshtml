@@ -1,0 +1,148 @@
+@page "/register"
+@model WorkOps.Pages.RegisterModel
+@{
+    ViewData["Title"] = Model.Submitted ? "Registration received" : "Register organization";
+    Layout = "_AuthLayout";
+}
+
+<section class="auth-page">
+    <div class="auth-brand-panel">
+        <a class="auth-brand" asp-page="/Home" aria-label="WorkOps home">
+            <img src="~/images/workops-icon.svg" asp-append-version="true" alt="WorkOps" class="auth-brand-icon" />
+        </a>
+        <span class="auth-eyebrow">Multi-tenant WorkOps</span>
+        <h1>Register your organization</h1>
+        <p class="auth-copy">
+            Submit your company details and a Business Admin will review your request.
+            Once approved, your organization admin account is created automatically.
+        </p>
+    </div>
+
+    <div class="auth-card">
+        @if (Model.Submitted)
+        {
+            <div class="auth-card-header">
+                <h2>Thank you</h2>
+                <p>Your organization registration is under review. You will be able to sign in after a Business Admin approves it.</p>
+            </div>
+            <a class="WorkOps-button WorkOps-button-primary auth-submit" asp-page="/Auth/Login">Back to log in</a>
+        }
+        else
+        {
+            <div class="auth-card-header">
+                <h2>Organization registration</h2>
+                <p>Provide company details and the first admin account.</p>
+            </div>
+
+            <form method="post" class="auth-form" novalidate>
+                <div asp-validation-summary="ModelOnly" class="validation-summary-errors"></div>
+
+                <div class="form-field">
+                    <label asp-for="Input.Name"></label>
+                    <input asp-for="Input.Name" autocomplete="organization" />
+                    <span asp-validation-for="Input.Name" class="text-danger"></span>
+                </div>
+
+                <div class="form-field">
+                    <label asp-for="Input.Domain"></label>
+                    <input asp-for="Input.Domain" placeholder="acme.com" />
+                    <span asp-validation-for="Input.Domain" class="text-danger"></span>
+                </div>
+
+                <div class="form-field">
+                    <label asp-for="Input.ContactEmail"></label>
+                    <input asp-for="Input.ContactEmail" autocomplete="email" />
+                    <span asp-validation-for="Input.ContactEmail" class="text-danger"></span>
+                    <span class="page-muted" style="font-size:12px;">This email becomes the organization admin login after approval.</span>
+                </div>
+
+                <div class="field-grid auth-field-grid">
+                    <div class="form-field">
+                        <label asp-for="Input.AdminFirstName"></label>
+                        <input asp-for="Input.AdminFirstName" autocomplete="given-name" />
+                        <span asp-validation-for="Input.AdminFirstName" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.AdminLastName"></label>
+                        <input asp-for="Input.AdminLastName" autocomplete="family-name" />
+                        <span asp-validation-for="Input.AdminLastName" class="text-danger"></span>
+                    </div>
+                </div>
+
+                <div class="field-grid auth-field-grid">
+                    <div class="form-field">
+                        <label asp-for="Input.Password"></label>
+                        <input asp-for="Input.Password" autocomplete="new-password" />
+                        <span asp-validation-for="Input.Password" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.ConfirmPassword"></label>
+                        <input asp-for="Input.ConfirmPassword" autocomplete="new-password" />
+                        <span asp-validation-for="Input.ConfirmPassword" class="text-danger"></span>
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <label asp-for="Input.PlanId"></label>
+                    <div class="register-plan-list">
+                        @foreach (var plan in Model.Plans)
+                        {
+                            <label class="register-plan-option">
+                                <input type="radio" asp-for="Input.PlanId" value="@plan.Id" />
+                                <span>
+                                    <strong>@plan.Name</strong>
+                                    @if (!string.IsNullOrWhiteSpace(plan.Tagline))
+                                    {
+                                        <span class="page-muted">@plan.Tagline</span>
+                                    }
+                                    else if (!string.IsNullOrWhiteSpace(plan.Description))
+                                    {
+                                        <span class="page-muted">@plan.Description</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(plan.PriceAmount))
+                                    {
+                                        <span class="page-muted" style="font-size:12px;">
+                                            @plan.PriceAmount @plan.PricePeriod
+                                        </span>
+                                    }
+                                    @if (plan.Features.Count > 0)
+                                    {
+                                        <span class="page-muted" style="font-size:12px;">
+                                            Includes: @string.Join(", ", plan.Features.Select(f => f.Name))
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="page-muted" style="font-size:12px;">Core projects and boards</span>
+                                    }
+                                </span>
+                            </label>
+                        }
+                    </div>
+                    <span asp-validation-for="Input.PlanId" class="text-danger"></span>
+                    @if (Model.Plans.Count == 0)
+                    {
+                        <span class="text-danger">No subscription plans are available. Contact the platform administrator.</span>
+                    }
+                </div>
+
+                <label class="auth-checkbox auth-checkbox-block">
+                    <input asp-for="Input.AcceptTerms" />
+                    <span>I agree to the workspace terms and product updates.</span>
+                </label>
+                <span asp-validation-for="Input.AcceptTerms" class="text-danger"></span>
+
+                <button type="submit" class="WorkOps-button WorkOps-button-primary auth-submit">Submit for approval</button>
+            </form>
+
+            <div class="auth-footer">
+                <span>Already approved?</span>
+                <a asp-page="/Auth/Login" class="auth-inline-link">Log in</a>
+            </div>
+        }
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

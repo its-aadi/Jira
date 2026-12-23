@@ -1920,6 +1920,29 @@ public sealed partial class SqlWorkOpsRepository
 
     public async Task ExecuteAutomationRulesAsync(int projectId, string triggerType, int issueId)
     {
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string orgSql = "SELECT OrgId FROM Projects WHERE Id = @ProjectId AND IsActive = 1;";
+        int? orgId;
+        await using (var orgCmd = new SqlCommand(orgSql, connection))
+        {
+            orgCmd.Parameters.AddWithValue("@ProjectId", projectId);
+            var orgObj = await orgCmd.ExecuteScalarAsync();
+            if (orgObj is null or DBNull)
+            {
+                return;
+            }
+
+            orgId = Convert.ToInt32(orgObj);
+        }
+
+        if (orgId is null or <= 0
+            || !await OrganizationHasFeatureAsync(orgId.Value, AppFeatureCodes.Automation))
+        {
+            return;
+        }
+
         var rules = await GetAutomationRulesAsync(projectId);
         var activeRules = rules
             .Where(r => r.IsActive && string.Equals(r.TriggerType, triggerType, StringComparison.OrdinalIgnoreCase))
@@ -1929,9 +1952,6 @@ public sealed partial class SqlWorkOpsRepository
         {
             return;
         }
-
-        await using var connection = new SqlConnection(_connectionString);
-        await connection.OpenAsync();
 
         const string issueSql = """
             SELECT Status, AssigneeUserId, IssueKey FROM Issues WHERE Id = @IssueId AND ProjectId = @ProjectId;

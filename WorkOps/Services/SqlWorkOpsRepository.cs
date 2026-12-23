@@ -200,6 +200,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await connection.OpenAsync();
         await EnsureSchemaAsync(connection);
         await EnsureExtendedSchemaAsync(connection);
+        await EnsureOrganizationsSchemaAsync(connection);
         await SeedAsync(connection);
     }
 
@@ -297,12 +298,202 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             UsersByRole = usersByRole
         };
 
+        if (IsActorBusinessAdmin() && GetActorOrgId() is null)
+        {
+            var platform = await GetBusinessAdminPlatformKpisAsync(connection);
+            kpis = new WorkspaceDashboardKpis
+            {
+                ProjectCount = platform.PlatformProjectCount,
+                TotalIssues = issues.Count,
+                OpenIssues = openIssues,
+                DoneIssues = doneIssues,
+                StatusCounts = kpis.StatusCounts,
+                PriorityCounts = kpis.PriorityCounts,
+                IssueTypeCounts = kpis.IssueTypeCounts,
+                ProjectShareCounts = kpis.ProjectShareCounts,
+                AssigneeOpenCounts = kpis.AssigneeOpenCounts,
+                ActivityByWeek = kpis.ActivityByWeek,
+                ProjectBreakdowns = kpis.ProjectBreakdowns,
+                AssignedToMeOpen = kpis.AssignedToMeOpen,
+                AssignedToMeDone = kpis.AssignedToMeDone,
+                DueSoonCount = kpis.DueSoonCount,
+                OverdueCount = kpis.OverdueCount,
+                MyStatusCounts = kpis.MyStatusCounts,
+                MyPriorityCounts = kpis.MyPriorityCounts,
+                MyIssueTypeCounts = kpis.MyIssueTypeCounts,
+                MyProjectCounts = kpis.MyProjectCounts,
+                MyDueBreakdown = kpis.MyDueBreakdown,
+                MyActivityByWeek = kpis.MyActivityByWeek,
+                RecentMyIssues = kpis.RecentMyIssues,
+                ActiveUserCount = platform.PlatformUserCount,
+                InactiveUserCount = 0,
+                UsersByRole = kpis.UsersByRole,
+                PendingOrgCount = platform.PendingOrgCount,
+                ActiveOrgCount = platform.ActiveOrgCount,
+                SuspendedOrgCount = platform.SuspendedOrgCount,
+                RejectedOrgCount = platform.RejectedOrgCount,
+                TotalOrgCount = platform.TotalOrgCount,
+                PlatformUserCount = platform.PlatformUserCount,
+                PlatformProjectCount = platform.PlatformProjectCount,
+                NewOrgsLast30Days = platform.NewOrgsLast30Days,
+                NewOrgsLast7Days = platform.NewOrgsLast7Days,
+                AgingPendingOrgCount = platform.AgingPendingOrgCount,
+                OrgsWithCustomFeatures = platform.OrgsWithCustomFeatures,
+                OrgsByStatus = platform.OrgsByStatus,
+                FeatureAdoption = platform.FeatureAdoption,
+                NewOrgsByWeek = platform.NewOrgsByWeek
+            };
+        }
+
         return new WorkspaceDashboard
         {
             TotalIssues = issues.Count,
             Projects = projectList,
             Kpis = kpis
         };
+    }
+
+    private async Task<(
+        int PendingOrgCount,
+        int ActiveOrgCount,
+        int SuspendedOrgCount,
+        int RejectedOrgCount,
+        int TotalOrgCount,
+        int PlatformUserCount,
+        int PlatformProjectCount,
+        int NewOrgsLast30Days,
+        int NewOrgsLast7Days,
+        int AgingPendingOrgCount,
+        int OrgsWithCustomFeatures,
+        IReadOnlyList<NamedCount> OrgsByStatus,
+        IReadOnlyList<NamedCount> FeatureAdoption,
+        IReadOnlyList<NamedCount> NewOrgsByWeek)> GetBusinessAdminPlatformKpisAsync(SqlConnection connection)
+    {
+        const string orgSql = """
+            SELECT
+                SUM(CASE WHEN Status = N'Pending' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN Status = N'Active' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN Status = N'Suspended' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN Status = N'Rejected' THEN 1 ELSE 0 END),
+                COUNT(*),
+                SUM(CASE WHEN CreatedUtc >= DATEADD(day, -30, SYSUTCDATETIME()) THEN 1 ELSE 0 END),
+                SUM(CASE WHEN CreatedUtc >= DATEADD(day, -7, SYSUTCDATETIME()) THEN 1 ELSE 0 END),
+                SUM(CASE WHEN Status = N'Pending' AND CreatedUtc < DATEADD(day, -7, SYSUTCDATETIME()) THEN 1 ELSE 0 END)
+            FROM Organizations;
+            """;
+
+        int pending = 0, active = 0, suspended = 0, rejected = 0, total = 0, new30 = 0, new7 = 0, agingPending = 0;
+        await using (var cmd = new SqlCommand(orgSql, connection))
+        {
+            await using var reader = await cmd.ExecuteReaderAsync();
+            if (await reader.ReadAsync())
+            {
+                pending = reader.IsDBNull(0) ? 0 : Convert.ToInt32(reader.GetValue(0));
+                active = reader.IsDBNull(1) ? 0 : Convert.ToInt32(reader.GetValue(1));
+                suspended = reader.IsDBNull(2) ? 0 : Convert.ToInt32(reader.GetValue(2));
+                rejected = reader.IsDBNull(3) ? 0 : Convert.ToInt32(reader.GetValue(3));
+                total = reader.IsDBNull(4) ? 0 : Convert.ToInt32(reader.GetValue(4));
+                new30 = reader.IsDBNull(5) ? 0 : Convert.ToInt32(reader.GetValue(5));
+                new7 = reader.IsDBNull(6) ? 0 : Convert.ToInt32(reader.GetValue(6));
+                agingPending = reader.IsDBNull(7) ? 0 : Convert.ToInt32(reader.GetValue(7));
+            }
+        }
+
+        var orgsByStatus = new List<NamedCount>
+        {
+            new() { Name = "Pending", Count = pending },
+            new() { Name = "Active", Count = active },
+            new() { Name = "Suspended", Count = suspended },
+            new() { Name = "Rejected", Count = rejected }
+        }.Where(x => x.Count > 0).ToList();
+
+        // Keep the doughnut informative even when only one status exists.
+        if (orgsByStatus.Count == 0 && total > 0)
+        {
+            orgsByStatus.Add(new NamedCount { Name = "Active", Count = total });
+        }
+
+        var featureAdoption = new List<NamedCount>();
+        var orgsWithCustomFeatures = 0;
+        if (await TableExistsAsync(connection, "OrgFeatureEntitlements"))
+        {
+            const string featureSql = """
+                SELECT f.Name, COUNT(*)
+                FROM OrgFeatureEntitlements e
+                INNER JOIN AppFeatures f ON f.Code = e.FeatureCode
+                WHERE e.IsEnabled = 1 AND f.IsActive = 1
+                GROUP BY f.Name
+                ORDER BY COUNT(*) DESC, f.Name;
+                """;
+            await using (var cmd = new SqlCommand(featureSql, connection))
+            await using (var reader = await cmd.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    featureAdoption.Add(new NamedCount
+                    {
+                        Name = reader.GetString(0),
+                        Count = reader.GetInt32(1)
+                    });
+                }
+            }
+
+            await using (var cmd = new SqlCommand(
+                             "SELECT COUNT(DISTINCT OrganizationId) FROM OrgFeatureEntitlements;",
+                             connection))
+            {
+                orgsWithCustomFeatures = Convert.ToInt32(await cmd.ExecuteScalarAsync());
+            }
+        }
+
+        var newOrgsByWeek = await CountNewOrgsByWeekAsync(connection, 8);
+
+        return (pending, active, suspended, rejected, total, 0, 0, new30, new7, agingPending,
+            orgsWithCustomFeatures, orgsByStatus, featureAdoption, newOrgsByWeek);
+    }
+
+    private static async Task<IReadOnlyList<NamedCount>> CountNewOrgsByWeekAsync(SqlConnection connection, int weeks)
+    {
+        var today = DateTime.UtcNow.Date;
+        var start = today.AddDays(-7 * (weeks - 1));
+        var created = new List<DateTime>();
+        const string sql = """
+            SELECT CreatedUtc
+            FROM Organizations
+            WHERE CreatedUtc >= @Start;
+            """;
+        await using (var cmd = new SqlCommand(sql, connection))
+        {
+            cmd.Parameters.AddWithValue("@Start", start);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                created.Add(reader.GetDateTime(0).Date);
+            }
+        }
+
+        var result = new List<NamedCount>();
+        for (var w = weeks - 1; w >= 0; w--)
+        {
+            var weekStart = today.AddDays(-7 * w);
+            var weekEnd = weekStart.AddDays(7);
+            result.Add(new NamedCount
+            {
+                Name = weekStart.ToString("MMM d"),
+                Count = created.Count(d => d >= weekStart && d < weekEnd)
+            });
+        }
+
+        return result;
+    }
+
+    private static async Task<bool> TableExistsAsync(SqlConnection connection, string tableName)
+    {
+        const string sql = "SELECT OBJECT_ID(@Name, N'U');";
+        await using var cmd = new SqlCommand(sql, connection);
+        cmd.Parameters.AddWithValue("@Name", "dbo." + tableName);
+        var result = await cmd.ExecuteScalarAsync();
+        return result is not null and not DBNull;
     }
 
     private static IReadOnlyList<NamedCount> CountIssuesByStatus(IEnumerable<IssueSummary> issues)
@@ -422,7 +613,8 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             SELECT
                 SUM(CASE WHEN IsActive = 1 THEN 1 ELSE 0 END),
                 SUM(CASE WHEN IsActive = 0 THEN 1 ELSE 0 END)
-            FROM Users;
+            FROM Users
+            WHERE [Role] <> N'BusinessAdmin' AND OrgId IS NOT NULL;
             """;
 
         await using var countCommand = new SqlCommand(countSql, connection);
@@ -441,6 +633,8 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             SELECT [Role], COUNT(*)
             FROM Users
             WHERE IsActive = 1
+              AND [Role] <> N'BusinessAdmin'
+              AND OrgId IS NOT NULL
             GROUP BY [Role]
             ORDER BY COUNT(*) DESC;
             """;
@@ -470,6 +664,11 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
 
     public async Task<IReadOnlyList<ProjectSummary>> GetProjectsListAsync()
     {
+        if (IsPlatformActorWithoutOrgScope())
+        {
+            return Array.Empty<ProjectSummary>();
+        }
+
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
         var actorUserId = GetActorUserId();
@@ -512,6 +711,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             FROM Projects p
             INNER JOIN Users u ON u.Id = p.LeadUserId
             WHERE p.Id = @Id
+              AND (@OrgId IS NULL OR p.OrgId = @OrgId)
               AND (@ActorUserId IS NULL OR EXISTS (
                     SELECT 1
                     FROM UserProjectRights upr
@@ -523,6 +723,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@Id", projectId);
         command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
+        command.Parameters.Add("@OrgId", SqlDbType.Int).Value = GetActorOrgId() ?? (object)DBNull.Value;
 
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync())
@@ -592,10 +793,12 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
 
         var leadUserId = await ResolveUserIdByDisplayNameAsync(connection, null, input.Lead.Trim(), "project lead");
         var by = (object?)GetActorUserId() ?? DBNull.Value;
+        var orgId = GetActorOrgId()
+            ?? throw new InvalidOperationException("Cannot create a project without an organization context.");
 
         const string insertSql = """
-            INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, DeliveryModel, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
-            VALUES (@Key, @Name, @Description, @LeadUserId, @DeliveryModel, @CreatedBy, NULL, SYSUTCDATETIME(), NULL);
+            INSERT INTO Projects ([Key], [Name], [Description], LeadUserId, DeliveryModel, OrgId, CreatedBy, UpdatedBy, CreatedUtc, UpdatedUtc)
+            VALUES (@Key, @Name, @Description, @LeadUserId, @DeliveryModel, @OrgId, @CreatedBy, NULL, SYSUTCDATETIME(), NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
@@ -605,6 +808,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@Description", input.Description.Trim());
         command.Parameters.AddWithValue("@LeadUserId", leadUserId);
         command.Parameters.AddWithValue("@DeliveryModel", NormalizeDeliveryModel(input.DeliveryModel));
+        command.Parameters.AddWithValue("@OrgId", orgId);
         command.Parameters.AddWithValue("@CreatedBy", by);
         var projectId = Convert.ToInt32(await command.ExecuteScalarAsync());
 
@@ -631,11 +835,12 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             INSERT INTO UserProjectRights (UserId, ProjectId, CreatedUtc, CreatedBy)
             SELECT DISTINCT u.Id, @ProjectId, SYSUTCDATETIME(), @CreatedBy
             FROM Users u
+            INNER JOIN Projects p ON p.Id = @ProjectId
             WHERE u.IsActive = 1
               AND (
                   u.Id = @LeadUserId
                   OR (@CreatorUserId IS NOT NULL AND u.Id = @CreatorUserId)
-                  OR u.[Role] = @AdminRole
+                  OR (u.[Role] = @AdminRole AND u.OrgId = p.OrgId)
               )
               AND NOT EXISTS (
                   SELECT 1
@@ -821,9 +1026,28 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             throw new InvalidOperationException("An account with this email already exists.");
         }
 
+        var actorOrgId = GetActorOrgId();
+        var resolvedRole = await ResolveRoleFromDatabaseAsync(connection, null, input.Role);
+        if (resolvedRole is null)
+        {
+            throw new InvalidOperationException("Unknown or invalid role. Assign a role that exists in the Roles table.");
+        }
+
+        if (string.Equals(resolvedRole, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase)
+            && !IsActorBusinessAdmin())
+        {
+            throw new InvalidOperationException("Only a Business Admin can create Business Admin accounts.");
+        }
+
+        if (!string.Equals(resolvedRole, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase)
+            && actorOrgId is null)
+        {
+            throw new InvalidOperationException("Cannot create a user without an organization context.");
+        }
+
         const string insertSql = """
-            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
+            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], OrgId, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, @OrgId, SYSUTCDATETIME(), NULL, NULL, NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
@@ -833,13 +1057,11 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         command.Parameters.AddWithValue("@Designation", input.Designation.Trim());
         command.Parameters.AddWithValue("@Email", email);
         command.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(input.Password));
-        var resolvedRole = await ResolveRoleFromDatabaseAsync(connection, null, input.Role);
-        if (resolvedRole is null)
-        {
-            throw new InvalidOperationException("Unknown or invalid role. Assign a role that exists in the Roles table.");
-        }
-
         command.Parameters.AddWithValue("@Role", resolvedRole);
+        command.Parameters.Add("@OrgId", SqlDbType.Int).Value =
+            string.Equals(resolvedRole, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase)
+                ? DBNull.Value
+                : actorOrgId!.Value;
         var newId = Convert.ToInt32(await command.ExecuteScalarAsync());
 
         const string selfAuditSql = """
@@ -875,9 +1097,22 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             throw new InvalidOperationException("Unknown or invalid role. Choose a role from the Roles list.");
         }
 
+        if (string.Equals(resolvedRole, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase)
+            && !IsActorBusinessAdmin())
+        {
+            throw new InvalidOperationException("Only a Business Admin can create Business Admin accounts.");
+        }
+
+        var actorOrgId = GetActorOrgId();
+        if (!string.Equals(resolvedRole, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase)
+            && actorOrgId is null)
+        {
+            throw new InvalidOperationException("Cannot create a user without an organization context.");
+        }
+
         const string insertUserSql = """
-            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
-            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL, NULL, NULL);
+            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], OrgId, CreatedUtc, UpdatedUtc, CreatedBy, UpdatedBy)
+            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, @OrgId, SYSUTCDATETIME(), NULL, NULL, NULL);
             SELECT CAST(SCOPE_IDENTITY() AS INT);
             """;
 
@@ -890,6 +1125,10 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             insertUser.Parameters.AddWithValue("@Email", email);
             insertUser.Parameters.AddWithValue("@PasswordHash", BCrypt.Net.BCrypt.HashPassword(input.Password));
             insertUser.Parameters.AddWithValue("@Role", resolvedRole);
+            insertUser.Parameters.Add("@OrgId", SqlDbType.Int).Value =
+                string.Equals(resolvedRole, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase)
+                    ? DBNull.Value
+                    : actorOrgId!.Value;
             newUserId = Convert.ToInt32(await insertUser.ExecuteScalarAsync());
         }
 
@@ -907,6 +1146,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
                 SELECT @UserId, p.Id, SYSUTCDATETIME(), @ActorUserId
                 FROM Projects p
                 WHERE p.Id = @ProjectId AND p.IsActive = 1
+                  AND (@OrgId IS NULL OR p.OrgId = @OrgId)
                 AND NOT EXISTS (SELECT 1 FROM UserProjectRights upr WHERE upr.UserId = @UserId AND upr.ProjectId = p.Id);
                 """;
 
@@ -917,6 +1157,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
                 rightsCmd.Parameters.AddWithValue("@UserId", newUserId);
                 rightsCmd.Parameters.AddWithValue("@ProjectId", projectId);
                 rightsCmd.Parameters.AddWithValue("@ActorUserId", actorUserId);
+                rightsCmd.Parameters.Add("@OrgId", SqlDbType.Int).Value = actorOrgId ?? (object)DBNull.Value;
                 await rightsCmd.ExecuteNonQueryAsync();
             }
         }
@@ -1230,7 +1471,8 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await connection.OpenAsync();
 
         var userRole = await GetUserRoleByIdAsync(connection, userId);
-        if (string.Equals(userRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(userRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(userRole, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase))
         {
             return new TimesheetReminderInfo();
         }
@@ -1873,11 +2115,13 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         const string sql = """
             SELECT [Code], [Name]
             FROM Roles
+            WHERE (@IncludeBusinessAdmin = 1 OR [Code] <> N'BusinessAdmin')
             ORDER BY [Name], [Code];
             """;
 
         var list = new List<RoleListItem>();
         await using var cmd = new SqlCommand(sql, connection);
+        cmd.Parameters.AddWithValue("@IncludeBusinessAdmin", IsActorBusinessAdmin() ? 1 : 0);
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
@@ -1928,13 +2172,26 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         pageSize = Math.Clamp(pageSize, 5, 100);
         var offset = (pageNumber - 1) * pageSize;
 
+        if (IsPlatformActorWithoutOrgScope())
+        {
+            return new PagedUsersResult { TotalCount = 0, Items = [] };
+        }
+
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
 
-        const string countSql = "SELECT COUNT(*) FROM Users;";
+        var actorOrgId = GetActorOrgId();
+
+        const string countSql = """
+            SELECT COUNT(*) FROM Users
+            WHERE [Role] <> N'BusinessAdmin'
+              AND OrgId IS NOT NULL
+              AND (@OrgId IS NULL OR OrgId = @OrgId);
+            """;
         int totalCount;
         await using (var countCmd = new SqlCommand(countSql, connection))
         {
+            countCmd.Parameters.Add("@OrgId", SqlDbType.Int).Value = actorOrgId ?? (object)DBNull.Value;
             totalCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync());
         }
 
@@ -1947,6 +2204,9 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
                 IsActive,
                 CreatedUtc
             FROM Users
+            WHERE [Role] <> N'BusinessAdmin'
+              AND OrgId IS NOT NULL
+              AND (@OrgId IS NULL OR OrgId = @OrgId)
             ORDER BY CreatedUtc DESC, Id DESC
             OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
             """;
@@ -1955,6 +2215,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await using var cmd = new SqlCommand(pageSql, connection);
         cmd.Parameters.AddWithValue("@Offset", offset);
         cmd.Parameters.AddWithValue("@PageSize", pageSize);
+        cmd.Parameters.Add("@OrgId", SqlDbType.Int).Value = actorOrgId ?? (object)DBNull.Value;
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
@@ -1972,7 +2233,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         return new PagedUsersResult { TotalCount = totalCount, Items = items };
     }
 
-    public async Task<UserForAdminEdit?> GetUserForAdminEditAsync(int userId)
+    public async Task<UserForAdminEdit?> GetUserProfileByIdAsync(int userId)
     {
         if (userId <= 0)
         {
@@ -1989,6 +2250,45 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             """;
         await using var userCmd = new SqlCommand(userSql, connection);
         userCmd.Parameters.AddWithValue("@Id", userId);
+        await using var ur = await userCmd.ExecuteReaderAsync();
+        if (!await ur.ReadAsync())
+        {
+            return null;
+        }
+
+        return new UserForAdminEdit
+        {
+            Id = ur.GetInt32(0),
+            FirstName = ur.IsDBNull(1) ? string.Empty : ur.GetString(1),
+            LastName = ur.IsDBNull(2) ? string.Empty : ur.GetString(2),
+            Designation = ur.IsDBNull(3) ? string.Empty : ur.GetString(3),
+            Email = ur.IsDBNull(4) ? string.Empty : ur.GetString(4),
+            Role = ur.IsDBNull(5) ? UserRoles.DefaultRoleCode : ur.GetString(5),
+            IsActive = !ur.IsDBNull(6) && ur.GetBoolean(6)
+        };
+    }
+
+    public async Task<UserForAdminEdit?> GetUserForAdminEditAsync(int userId)
+    {
+        if (userId <= 0)
+        {
+            return null;
+        }
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+
+        const string userSql = """
+            SELECT Id, FirstName, LastName, Designation, Email, [Role], IsActive
+            FROM Users
+            WHERE Id = @Id
+              AND [Role] <> N'BusinessAdmin'
+              AND OrgId IS NOT NULL
+              AND (@OrgId IS NULL OR OrgId = @OrgId);
+            """;
+        await using var userCmd = new SqlCommand(userSql, connection);
+        userCmd.Parameters.AddWithValue("@Id", userId);
+        userCmd.Parameters.Add("@OrgId", SqlDbType.Int).Value = GetActorOrgId() ?? (object)DBNull.Value;
         await using var ur = await userCmd.ExecuteReaderAsync();
         if (!await ur.ReadAsync())
         {
@@ -2138,6 +2438,9 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             INNER JOIN Projects p ON p.Id = @ProjectId
             WHERE u.IsActive = 1
               AND u.[Role] <> @AdminRole
+              AND u.[Role] <> @BusinessAdminRole
+              AND u.OrgId IS NOT NULL
+              AND u.OrgId = p.OrgId
               AND u.Id <> p.LeadUserId
             ORDER BY u.FirstName, u.LastName, u.Id;
             """;
@@ -2146,6 +2449,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await using var usersCmd = new SqlCommand(usersSql, connection);
         usersCmd.Parameters.AddWithValue("@ProjectId", projectId);
         usersCmd.Parameters.AddWithValue("@AdminRole", UserRoles.Admin);
+        usersCmd.Parameters.AddWithValue("@BusinessAdminRole", UserRoles.BusinessAdmin);
         await using var reader = await usersCmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
@@ -2400,6 +2704,9 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             SELECT TOP (@Take) LTRIM(RTRIM(CONCAT(FirstName, ' ', LastName))) AS DisplayName
             FROM Users
             WHERE IsActive = 1
+              AND [Role] <> N'BusinessAdmin'
+              AND OrgId IS NOT NULL
+              AND (@OrgId IS NULL OR OrgId = @OrgId)
               AND (
                     @Q = N''
                  OR CHARINDEX(LOWER(@Q), LOWER(LTRIM(RTRIM(CONCAT(FirstName, N' ', LastName))))) > 0
@@ -2411,6 +2718,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@Take", take);
         command.Parameters.AddWithValue("@Q", q);
+        command.Parameters.Add("@OrgId", SqlDbType.Int).Value = GetActorOrgId() ?? (object)DBNull.Value;
 
         var list = new List<string>();
         await using var reader = await command.ExecuteReaderAsync();
@@ -2523,6 +2831,9 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
                 LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))) AS DisplayName
             FROM Users u
             WHERE u.IsActive = 1
+              AND u.[Role] <> N'BusinessAdmin'
+              AND u.OrgId IS NOT NULL
+              AND (@OrgId IS NULL OR u.OrgId = @OrgId)
               AND (
                     @Q = N''
                  OR CHARINDEX(LOWER(@Q), LOWER(LTRIM(RTRIM(CONCAT(u.FirstName, N' ', u.LastName))))) > 0
@@ -2534,6 +2845,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.AddWithValue("@Take", take);
         command.Parameters.AddWithValue("@Q", q);
+        command.Parameters.Add("@OrgId", SqlDbType.Int).Value = GetActorOrgId() ?? (object)DBNull.Value;
 
         var list = new List<LookupItem>();
         await using var reader = await command.ExecuteReaderAsync();
@@ -2820,11 +3132,13 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
         var actorUserId = GetActorUserId();
+        var actorOrgId = GetActorOrgId();
 
         const string sql = """
             SELECT Id, CONCAT([Key], ' - ', [Name])
             FROM Projects
-            WHERE (@ActorUserId IS NULL OR EXISTS (
+            WHERE (@OrgId IS NULL OR OrgId = @OrgId)
+              AND (@ActorUserId IS NULL OR EXISTS (
                     SELECT 1
                     FROM UserProjectRights upr
                     WHERE upr.ProjectId = Projects.Id
@@ -2835,6 +3149,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
 
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
+        command.Parameters.Add("@OrgId", SqlDbType.Int).Value = actorOrgId ?? (object)DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync();
         var items = new List<LookupItem>();
         while (await reader.ReadAsync())
@@ -3770,13 +4085,22 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
 
     private async Task<Dictionary<string, ProjectSummary>> GetProjectSummariesAsync(SqlConnection connection)
     {
+        if (IsPlatformActorWithoutOrgScope())
+        {
+            return new Dictionary<string, ProjectSummary>(StringComparer.OrdinalIgnoreCase);
+        }
+
         var actorUserId = GetActorUserId();
+        var actorOrgId = GetActorOrgId();
+        // Org-scoped users must have OrgId; never treat null as "all orgs" for non-BA.
+        // BA only reaches here when OrgContext is set (GetActorOrgId non-null).
         const string sql = """
             SELECT p.Id, p.[Key], p.[Name], p.[Description], p.DeliveryModel,
                    CONCAT(u.FirstName, ' ', u.LastName) AS LeadName
             FROM Projects p
             INNER JOIN Users u ON u.Id = p.LeadUserId
-            WHERE (@ActorUserId IS NULL OR EXISTS (
+            WHERE (@OrgId IS NULL OR p.OrgId = @OrgId)
+              AND (@ActorUserId IS NULL OR EXISTS (
                     SELECT 1
                     FROM UserProjectRights upr
                     WHERE upr.ProjectId = p.Id
@@ -3786,6 +4110,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
 
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@ActorUserId", SqlDbType.Int).Value = actorUserId ?? (object)DBNull.Value;
+        command.Parameters.Add("@OrgId", SqlDbType.Int).Value = actorOrgId ?? (object)DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync();
         var result = new Dictionary<string, ProjectSummary>(StringComparer.OrdinalIgnoreCase);
         while (await reader.ReadAsync())
@@ -4461,6 +4786,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
             END;
             MERGE Roles AS t
             USING (VALUES
+                (N'BusinessAdmin', N'Business Admin', N'Super-admin: approve organizations and manage the platform.'),
                 (N'Admin', N'Admin', N'User and access management; read-only on projects and work items.'),
                 (N'ProjectAdmin', N'Manager / Project Admin', N'Manages projects and work items, but not user administration.'),
                 (N'Contributor', N'Editor / Contributor', N'Can create and update work items and view reports.'),
@@ -4496,7 +4822,8 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
                 (N'Users.Manage', N'Manage users and onboarding.'),
                 (N'Projects.Manage', N'Create and configure projects.'),
                 (N'WorkItems.Edit', N'Create and update issues / work items.'),
-                (N'Reports.View', N'Access reporting and dashboards.')
+                (N'Reports.View', N'Access reporting and dashboards.'),
+                (N'Orgs.Manage', N'Approve and manage organizations (Business Admin).')
             ) AS sp([Code], [Description])
             ON tp.[Code] = sp.[Code]
             WHEN MATCHED THEN UPDATE SET tp.[Description] = sp.[Description]
@@ -4505,6 +4832,7 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
 
             MERGE RolePermissions AS trp
             USING (VALUES
+                (N'BusinessAdmin', N'Orgs.Manage'), (N'BusinessAdmin', N'Reports.View'),
                 (N'Admin', N'Users.Manage'), (N'Admin', N'Reports.View'),
                 (N'ProjectAdmin', N'Projects.Manage'), (N'ProjectAdmin', N'WorkItems.Edit'), (N'ProjectAdmin', N'Reports.View'),
                 (N'Contributor', N'WorkItems.Edit'), (N'Contributor', N'Reports.View'),
@@ -5033,8 +5361,8 @@ public sealed partial class SqlWorkOpsRepository : IWorkOpsRepository
         var hash = BCrypt.Net.BCrypt.HashPassword("Test@123");
 
         const string userSql = """
-            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], CreatedUtc, UpdatedUtc)
-            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, SYSUTCDATETIME(), NULL);
+            INSERT INTO Users (FirstName, LastName, Designation, Email, PasswordHash, [Role], OrgId, CreatedUtc, UpdatedUtc)
+            VALUES (@FirstName, @LastName, @Designation, @Email, @PasswordHash, @Role, 1, SYSUTCDATETIME(), NULL);
             """;
         await using (var command = new SqlCommand(userSql, connection))
         {

@@ -1,0 +1,178 @@
+@page "/admin/organizations/{id:int}"
+@model WorkOps.Pages.Admin.Organizations.DetailModel
+@{
+    ViewData["Title"] = Model.Organization.Name;
+    ViewData["LeftNav"] = "adminOrgs";
+    var org = Model.Organization;
+}
+
+<section class="board-page org-admin-page">
+    <div class="breadcrumbs-row">
+        <a asp-page="./Index">Organizations</a>
+        <span>/</span>
+        <span>@org.Name</span>
+    </div>
+
+    <header class="board-header">
+        <div>
+            <div class="tracker-view-chips">
+                <span class="org-status-pill org-status-pill--@org.Status.ToLowerInvariant()">@org.Status</span>
+                @if (!string.IsNullOrWhiteSpace(org.PlanName))
+                {
+                    <span class="tracker-row-count">@org.PlanName</span>
+                }
+                <span class="tracker-row-count">@org.UserCount users</span>
+                <span class="tracker-row-count">@org.ProjectCount projects</span>
+            </div>
+            <h1>@org.Name</h1>
+            <p class="dashboard-subtitle">
+                @(org.Domain ?? "No domain") · @org.ContactEmail · Submitted @org.CreatedUtc.ToLocalTime().ToString("g")
+            </p>
+        </div>
+        <div class="board-header-actions d-flex gap-2 flex-wrap">
+            @if (string.Equals(org.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+            {
+                <form method="post" asp-page-handler="Approve">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Approve</button>
+                </form>
+                <form method="post" asp-page-handler="Reject">
+                    <input type="hidden" name="rejectionNote" value="Does not meet onboarding criteria." />
+                    <button type="submit" class="WorkOps-button WorkOps-button-secondary">Reject</button>
+                </form>
+            }
+            @if (string.Equals(org.Status, "Active", StringComparison.OrdinalIgnoreCase))
+            {
+                <form method="post" asp-page-handler="EnterContext">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Enter org context</button>
+                </form>
+                <form method="post" asp-page-handler="Suspend">
+                    <button type="submit" class="WorkOps-button WorkOps-button-secondary">Suspend</button>
+                </form>
+            }
+            @if (string.Equals(org.Status, "Suspended", StringComparison.OrdinalIgnoreCase))
+            {
+                <form method="post" asp-page-handler="Reactivate">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Reactivate</button>
+                </form>
+            }
+            <form method="post" asp-page-handler="ExitContext">
+                <button type="submit" class="WorkOps-button WorkOps-button-ghost">Exit org context</button>
+            </form>
+        </div>
+    </header>
+
+    <div class="org-detail-grid">
+        <div class="create-form-card">
+            <h2>Organization</h2>
+            <dl class="org-detail-dl">
+                <dt>Contact email</dt>
+                <dd>@org.ContactEmail</dd>
+                <dt>Domain</dt>
+                <dd>@(org.Domain ?? "—")</dd>
+                <dt>Plan</dt>
+                <dd>@(org.PlanName ?? "—") @(string.IsNullOrWhiteSpace(org.PlanCode) ? "" : $"({org.PlanCode})")</dd>
+                <dt>Approved</dt>
+                <dd>
+                    @(org.ApprovedUtc?.ToLocalTime().ToString("g") ?? "—")
+                    @if (!string.IsNullOrWhiteSpace(org.ApprovedByName))
+                    {
+                        <span class="page-muted"> by @org.ApprovedByName</span>
+                    }
+                </dd>
+                @if (!string.IsNullOrWhiteSpace(org.RejectionNote))
+                {
+                    <dt>Rejection note</dt>
+                    <dd>@org.RejectionNote</dd>
+                }
+            </dl>
+
+            @if (!string.IsNullOrWhiteSpace(org.PendingAdminEmail))
+            {
+                <h3 class="mt-4">Pending admin</h3>
+                <p>@org.PendingAdminFirstName @org.PendingAdminLastName · @org.PendingAdminEmail</p>
+            }
+        </div>
+
+        <div class="create-form-card">
+            <h2>Users (@org.UserCount)</h2>
+            @if (org.Users.Count == 0)
+            {
+                <p class="page-muted">No users yet.</p>
+            }
+            else
+            {
+                <ul class="org-simple-list">
+                    @foreach (var u in org.Users.Take(20))
+                    {
+                        <li>
+                            <strong>@u.Name</strong>
+                            <span class="page-muted">@u.Email · @u.Role</span>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+
+        <div class="create-form-card">
+            <h2>Projects (@org.ProjectCount)</h2>
+            @if (org.Projects.Count == 0)
+            {
+                <p class="page-muted">No projects yet.</p>
+            }
+            else
+            {
+                <ul class="org-simple-list">
+                    @foreach (var p in org.Projects.Take(20))
+                    {
+                        <li>
+                            <strong>@p.Key</strong> — @p.Name
+                            <span class="page-muted">Lead: @p.Lead</span>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+
+        <div class="create-form-card">
+            <h2>Subscription plan</h2>
+            <p class="page-muted" style="font-size:13px;margin-bottom:12px;">
+                Features come from the plan live. Changing the plan clears per-org overrides.
+            </p>
+            <form method="post" asp-page-handler="SetPlan" class="mb-3">
+                <div class="form-field">
+                    <label asp-for="SelectedPlanId">Plan</label>
+                    <select asp-for="SelectedPlanId" asp-items="Model.PlanOptions"></select>
+                </div>
+                <button type="submit" class="WorkOps-button WorkOps-button-primary WorkOps-button-xs mt-2">Apply plan</button>
+            </form>
+
+            <h3 class="mt-3" style="font-size:15px;">Effective features</h3>
+            @if (Model.FeatureEntitlements.Count == 0)
+            {
+                <p class="page-muted">No active catalog features.</p>
+            }
+            else
+            {
+                <ul class="org-simple-list">
+                    @foreach (var f in Model.FeatureEntitlements)
+                    {
+                        <li>
+                            <strong>@f.FeatureName</strong>
+                            <span class="page-muted">
+                                @f.FeatureCode · @(f.IsEnabled ? "Enabled" : "Disabled") · @f.Source
+                                @if (f.IncludedInPlan)
+                                {
+                                    <text>· in plan</text>
+                                }
+                            </span>
+                            @if (!string.IsNullOrWhiteSpace(f.Description))
+                            {
+                                <div class="page-muted" style="font-size:12px;">@f.Description</div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </div>
+</section>

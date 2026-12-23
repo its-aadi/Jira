@@ -17,6 +17,7 @@ public static class PermissionCodes
     public const string ProjectsManage = "Projects.Manage";
     public const string WorkItemsEdit = "WorkItems.Edit";
     public const string ReportsView = "Reports.View";
+    public const string OrgsManage = "Orgs.Manage";
 }
 
 /// <summary>Policy names use prefix <see cref="Prefix"/> + permission code (<see cref="WorkOpsPermissionPolicyProvider"/>).</summary>
@@ -27,6 +28,7 @@ public static class WorkOpsAuthPolicies
     public const string ProjectsManage = Prefix + PermissionCodes.ProjectsManage;
     public const string WorkItemsEdit = Prefix + PermissionCodes.WorkItemsEdit;
     public const string ReportsView = Prefix + PermissionCodes.ReportsView;
+    public const string OrgsManage = Prefix + PermissionCodes.OrgsManage;
 
     /// <inheritdoc cref="Prefix"/>
     public static string ForPermission(string permissionCode)

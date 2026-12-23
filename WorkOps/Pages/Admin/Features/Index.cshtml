@@ -1,0 +1,67 @@
+@page "/admin/features"
+@model WorkOps.Pages.Admin.Features.IndexModel
+@{
+    ViewData["Title"] = "Features";
+    ViewData["LeftNav"] = "adminFeatures";
+}
+
+<section class="board-page org-admin-page">
+    <header class="board-header">
+        <div>
+            <h1>Application features</h1>
+            <p class="dashboard-subtitle">
+                Feature catalog used by subscription plans. Attach features to plans from
+                <a asp-page="/Admin/Plans/Index">Plans</a>. Deactivating a feature hides it from new plan edits.
+            </p>
+        </div>
+    </header>
+
+    <div class="tracker-table-wrap">
+        <table class="tracker-table">
+            <thead>
+                <tr>
+                    <th>Feature</th>
+                    <th>Code</th>
+                    <th>Legacy default</th>
+                    <th>Catalog active</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var f in Model.Features)
+                {
+                    <tr>
+                        <td>
+                            <strong>@f.Name</strong>
+                            @if (!string.IsNullOrWhiteSpace(f.Description))
+                            {
+                                <div class="page-muted" style="font-size:12px;">@f.Description</div>
+                            }
+                        </td>
+                        <td><code>@f.Code</code></td>
+                        <td>@(f.DefaultEnabled ? "Enabled" : "Disabled")</td>
+                        <td>@(f.IsActive ? "Yes" : "No")</td>
+                        <td>
+                            <form method="post" asp-page-handler="Toggle" class="d-inline">
+                                <input type="hidden" name="code" value="@f.Code" />
+                                <input type="hidden" name="defaultEnabled" value="@(!f.DefaultEnabled)" />
+                                <input type="hidden" name="isActive" value="@f.IsActive" />
+                                <button type="submit" class="WorkOps-button WorkOps-button-secondary WorkOps-button-xs">
+                                    @(f.DefaultEnabled ? "Disable legacy default" : "Enable legacy default")
+                                </button>
+                            </form>
+                            <form method="post" asp-page-handler="Toggle" class="d-inline">
+                                <input type="hidden" name="code" value="@f.Code" />
+                                <input type="hidden" name="defaultEnabled" value="@f.DefaultEnabled" />
+                                <input type="hidden" name="isActive" value="@(!f.IsActive)" />
+                                <button type="submit" class="WorkOps-button WorkOps-button-ghost WorkOps-button-xs">
+                                    @(f.IsActive ? "Deactivate" : "Activate")
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>

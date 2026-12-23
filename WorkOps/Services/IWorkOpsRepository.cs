@@ -52,6 +52,9 @@ public partial interface IWorkOpsRepository
 
     Task<UserForAdminEdit?> GetUserForAdminEditAsync(int userId);
 
+    /// <summary>Loads the signed-in user's identity (name, designation, email) without org-admin filters.</summary>
+    Task<UserForAdminEdit?> GetUserProfileByIdAsync(int userId);
+
     Task UpdateUserAdminAsync(int userId, UserAdminEditInput input);
 
     Task<ProjectAccessPageData> GetProjectAccessPageDataAsync(int projectId);

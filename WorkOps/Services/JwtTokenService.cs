@@ -23,7 +23,8 @@ public class JwtTokenService : IJwtTokenService
     public string CreateRawRefreshToken() =>
         Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
-    public string CreateAccessToken(int userId, string email, string role, IEnumerable<string> permissions, Guid sessionId)
+    public string CreateAccessToken(int userId, string email, string role, IEnumerable<string> permissions, Guid sessionId,
+        int? orgId = null, string? orgStatus = null, string? orgName = null)
     {
         var utcNow = DateTime.UtcNow;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_opt.SigningKey));
@@ -35,6 +36,21 @@ public class JwtTokenService : IJwtTokenService
             new(ClaimTypes.Role, role),
             new(JwtClaims.SessionId, sessionId.ToString("D"))
         };
+        if (orgId is int oid && oid > 0)
+        {
+            claims.Add(new Claim(JwtClaims.OrgId, oid.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(orgStatus))
+        {
+            claims.Add(new Claim(JwtClaims.OrgStatus, orgStatus.Trim()));
+        }
+
+        if (!string.IsNullOrWhiteSpace(orgName))
+        {
+            claims.Add(new Claim(JwtClaims.OrgName, orgName.Trim()));
+        }
+
         foreach (var p in permissions.Distinct(StringComparer.Ordinal))
         {
             if (!string.IsNullOrWhiteSpace(p))
@@ -53,9 +69,10 @@ public class JwtTokenService : IJwtTokenService
     }
 
     public void SetAuthCookies(HttpContext httpContext, int userId, string email, string role,
-        IEnumerable<string> permissions, Guid sessionId, string rawRefreshToken, bool rememberMe)
+        IEnumerable<string> permissions, Guid sessionId, string rawRefreshToken, bool rememberMe,
+        int? orgId = null, string? orgStatus = null, string? orgName = null)
     {
-        var accessToken = CreateAccessToken(userId, email, role, permissions, sessionId);
+        var accessToken = CreateAccessToken(userId, email, role, permissions, sessionId, orgId, orgStatus, orgName);
         var secureCookie = httpContext.Request.IsHttps;
         var accessMinutes = Math.Max(1, _opt.AccessTokenMinutes);
         var refreshDays = rememberMe ? _opt.RefreshTokenRememberMeDays : _opt.RefreshTokenSessionDays;
@@ -118,6 +135,7 @@ public class JwtTokenService : IJwtTokenService
         delete(httpContext.Response, AuthCookies.Refresh);
         delete(httpContext.Response, AuthCookies.Session);
         delete(httpContext.Response, AuthCookies.Remember);
+        delete(httpContext.Response, AuthCookies.OrgContext);
     }
 
     /// <summary>SHA-256 hex (lowercase) of the UTF-8 refresh token string.</summary>
@@ -132,4 +150,7 @@ public class JwtTokenService : IJwtTokenService
 public static class JwtClaims
 {
     public const string SessionId = "sid";
+    public const string OrgId = "orgid";
+    public const string OrgStatus = "orgstatus";
+    public const string OrgName = "orgname";
 }

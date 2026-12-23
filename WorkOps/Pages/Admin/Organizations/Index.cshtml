@@ -1,0 +1,97 @@
+@page "/admin/organizations"
+@model WorkOps.Pages.Admin.Organizations.IndexModel
+@{
+    ViewData["Title"] = "Organizations";
+    ViewData["LeftNav"] = "adminOrgs";
+}
+
+<section class="board-page org-admin-page">
+    <header class="board-header">
+        <div>
+            <h1>Organizations</h1>
+            <p class="dashboard-subtitle">Review self-registered companies and manage tenant status.</p>
+        </div>
+    </header>
+
+    <div class="tracker-tabs org-status-tabs" role="tablist">
+        <a class="tracker-tab @(Model.Status is null ? "is-active" : "")" asp-page="./Index">All</a>
+        <a class="tracker-tab @(string.Equals(Model.Status, "Pending", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")"
+           asp-page="./Index" asp-route-status="Pending">Pending</a>
+        <a class="tracker-tab @(string.Equals(Model.Status, "Active", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")"
+           asp-page="./Index" asp-route-status="Active">Active</a>
+        <a class="tracker-tab @(string.Equals(Model.Status, "Suspended", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")"
+           asp-page="./Index" asp-route-status="Suspended">Suspended</a>
+        <a class="tracker-tab @(string.Equals(Model.Status, "Rejected", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")"
+           asp-page="./Index" asp-route-status="Rejected">Rejected</a>
+    </div>
+
+    @if (Model.Organizations.Count == 0)
+    {
+        <div class="tracker-empty-state">
+            <h2>No organizations</h2>
+            <p>Nothing matches this filter yet.</p>
+        </div>
+    }
+    else
+    {
+        <div class="tracker-table-wrap">
+            <table class="tracker-table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Plan</th>
+                        <th>Domain</th>
+                        <th>Contact</th>
+                        <th>Pending admin</th>
+                        <th>Status</th>
+                        <th>Submitted</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var org in Model.Organizations)
+                    {
+                        <tr>
+                            <td>
+                                <a asp-page="./Detail" asp-route-id="@org.Id"><strong>@org.Name</strong></a>
+                            </td>
+                            <td>@(org.PlanName ?? "—")</td>
+                            <td>@(org.Domain ?? "—")</td>
+                            <td>@org.ContactEmail</td>
+                            <td>
+                                @if (!string.IsNullOrWhiteSpace(org.PendingAdminName))
+                                {
+                                    <span>@org.PendingAdminName</span>
+                                    <br />
+                                    <span class="page-muted">@org.PendingAdminEmail</span>
+                                }
+                                else
+                                {
+                                    <span class="page-muted">—</span>
+                                }
+                            </td>
+                            <td><span class="org-status-pill org-status-pill--@org.Status.ToLowerInvariant()">@org.Status</span></td>
+                            <td>@org.CreatedUtc.ToLocalTime().ToString("g")</td>
+                            <td class="org-actions">
+                                @if (string.Equals(org.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    <form method="post" asp-page-handler="Approve" asp-route-id="@org.Id" class="d-inline">
+                                        <button type="submit" class="WorkOps-button WorkOps-button-primary WorkOps-button-xs">Approve</button>
+                                    </form>
+                                    <form method="post" asp-page-handler="Reject" asp-route-id="@org.Id" class="d-inline org-reject-form">
+                                        <input type="hidden" name="rejectionNote" value="Does not meet onboarding criteria." />
+                                        <button type="submit" class="WorkOps-button WorkOps-button-secondary WorkOps-button-xs">Reject</button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <a class="WorkOps-button WorkOps-button-secondary WorkOps-button-xs" asp-page="./Detail" asp-route-id="@org.Id">Open</a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

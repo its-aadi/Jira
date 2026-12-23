@@ -38,6 +38,10 @@ public class DashboardModel : PageModel
     public string MyActivityChartJson { get; private set; } = "{}";
     public string UsersByRoleChartJson { get; private set; } = "{}";
     public string ProjectBreakdownChartJson { get; private set; } = "{}";
+    public string OrgsByStatusChartJson { get; private set; } = "{}";
+    public string FeatureAdoptionChartJson { get; private set; } = "{}";
+    public string NewOrgsByWeekChartJson { get; private set; } = "{}";
+    public string SignupPulseChartJson { get; private set; } = "{}";
 
     public async Task OnGetAsync()
     {
@@ -59,6 +63,12 @@ public class DashboardModel : PageModel
         MyDueChartJson = SerializeNamedCounts(Kpis.MyDueBreakdown);
         MyActivityChartJson = SerializeNamedCounts(Kpis.MyActivityByWeek);
         UsersByRoleChartJson = SerializeNamedCounts(Kpis.UsersByRole);
+        OrgsByStatusChartJson = SerializeNamedCounts(Kpis.OrgsByStatus);
+        FeatureAdoptionChartJson = SerializeNamedCounts(Kpis.FeatureAdoption);
+        NewOrgsByWeekChartJson = SerializeNamedCounts(Kpis.NewOrgsByWeek);
+        SignupPulseChartJson = SerializeChart(
+            ["This week", "Last 30 days"],
+            [Kpis.NewOrgsLast7Days, Kpis.NewOrgsLast30Days]);
         ProjectBreakdownChartJson = JsonSerializer.Serialize(new
         {
             labels = Kpis.ProjectBreakdowns.Select(p => p.ProjectKey).ToArray(),
@@ -71,6 +81,11 @@ public class DashboardModel : PageModel
 
     private DashboardPersona ResolvePersona()
     {
+        if (User.IsBusinessAdmin())
+        {
+            return DashboardPersona.BusinessAdmin;
+        }
+
         if (User.IsAdmin())
         {
             return DashboardPersona.Admin;

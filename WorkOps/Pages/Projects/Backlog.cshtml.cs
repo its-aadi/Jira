@@ -43,6 +43,11 @@ public class BacklogModel : PageModel
 
     public async Task<IActionResult> OnGetAsync(int id)
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.SprintBoard) is { } blocked)
+        {
+            return blocked;
+        }
+
         var project = await _repository.GetProjectForEditAsync(id);
         if (project is null)
         {
@@ -62,6 +67,11 @@ public class BacklogModel : PageModel
 
     public async Task<IActionResult> OnPostCreateSprintAsync(int id)
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.SprintBoard) is { } blocked)
+        {
+            return blocked;
+        }
+
         if (!User.CanEditWorkItems())
         {
             return Forbid();
@@ -108,6 +118,11 @@ public class BacklogModel : PageModel
 
     public async Task<IActionResult> OnPostAssignIssueAsync(int id, int issueId, int? sprintId)
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.SprintBoard) is { } blocked)
+        {
+            return blocked;
+        }
+
         if (!User.CanEditWorkItems())
         {
             return Forbid();

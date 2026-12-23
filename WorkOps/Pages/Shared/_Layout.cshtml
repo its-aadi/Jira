@@ -1,6 +1,7 @@
 @using System.Security.Claims
 @using System.Text.Json
 @using WorkOps.Middleware
+@using WorkOps.Models
 @using WorkOps.Options
 @using WorkOps.Services
 @inject IWorkOpsRepository Repository
@@ -46,8 +47,20 @@
     var canViewReports = User.CanViewReports();
     var canManageUsers = User.CanManageUsers();
     var isAdmin = User.IsAdmin();
-    var showTimesheet = User.Identity?.IsAuthenticated == true;
-    var sidebarProjects = await Repository.GetProjectsListAsync();
+    var isBusinessAdmin = User.IsBusinessAdmin();
+    var isPlatformOnly = User.IsPlatformOnly(Context.Request);
+    var hasTimesheetsFeature = isPlatformOnly
+        || await Repository.HasFeatureAsync(Context, AppFeatureCodes.Timesheets);
+    var hasSprintBoardFeature = isPlatformOnly
+        || await Repository.HasFeatureAsync(Context, AppFeatureCodes.SprintBoard);
+    var hasReportsFeature = isPlatformOnly
+        || await Repository.HasFeatureAsync(Context, AppFeatureCodes.Reports);
+    var hasIntegrationsFeature = isPlatformOnly
+        || await Repository.HasFeatureAsync(Context, AppFeatureCodes.Integrations);
+    var showTimesheet = User.Identity?.IsAuthenticated == true && !isPlatformOnly && hasTimesheetsFeature;
+    var sidebarProjects = isPlatformOnly
+        ? Array.Empty<WorkOps.Models.ProjectSummary>()
+        : await Repository.GetProjectsListAsync();
     int? currentProjectId = null;
     if (int.TryParse(ViewContext.RouteData.Values["id"]?.ToString(), out var routeProjectId) && routeProjectId > 0)
     {
@@ -86,6 +99,12 @@
     var isNavAdminUsers = leftNav == "adminUsers"
         || pathNoQuery.StartsWith("/admin/users", StringComparison.OrdinalIgnoreCase)
         || pathNoQuery.StartsWith("/admin/onboarding", StringComparison.OrdinalIgnoreCase);
+    var isNavAdminOrgs = leftNav == "adminOrgs"
+        || pathNoQuery.StartsWith("/admin/organizations", StringComparison.OrdinalIgnoreCase);
+    var isNavAdminFeatures = leftNav == "adminFeatures"
+        || pathNoQuery.StartsWith("/admin/features", StringComparison.OrdinalIgnoreCase);
+    var isNavAdminPlans = leftNav == "adminPlans"
+        || pathNoQuery.StartsWith("/admin/plans", StringComparison.OrdinalIgnoreCase);
     var isNavTimesheet = leftNav == "timesheet"
         || leftNav == "teamTimesheet"
         || pathNoQuery.StartsWith("/Timesheets", StringComparison.OrdinalIgnoreCase);
@@ -128,7 +147,7 @@
             <span class="sidebar-open-toggle-icon" aria-hidden="true">&#9776;</span>
         </button>
 
-        @if (canEditWorkItems)
+        @if (canEditWorkItems && !isPlatformOnly)
         {
             <a class="navbar-left-item@(isNavCreateIssue ? " active" : "")" asp-page="/Issues/Create" title="Create issue">+</a>
         }
@@ -136,8 +155,22 @@
         <div class="navbar-left-spacer"></div>
         @if (User.Identity?.IsAuthenticated == true)
         {
-            var email = User.FindFirst(ClaimTypes.Email)?.Value;
+            var email = User.FindFirst(ClaimTypes.Email)?.Value ?? User.Identity?.Name;
             var initial = !string.IsNullOrEmpty(email) ? char.ToUpperInvariant(email![0]).ToString() : "?";
+            var menuOrgName = User.GetOrgName();
+            var menuOrgStatus = User.GetOrgStatus();
+            var menuOrgId = User.GetOrgId();
+            if (menuOrgId is null
+                && isBusinessAdmin
+                && Context.Request.Cookies.TryGetValue(AuthCookies.OrgContext, out var orgCtx)
+                && int.TryParse(orgCtx, out var ctxOrgId)
+                && ctxOrgId > 0)
+            {
+                menuOrgId = ctxOrgId;
+                var ctxOrg = await Repository.GetOrganizationAsync(ctxOrgId);
+                menuOrgName = ctxOrg?.Name;
+                menuOrgStatus = ctxOrg?.Status;
+            }
             <a class="navbar-left-item navbar-left-notification @(unreadNotificationCount > 0 ? "has-unread" : string.Empty)"
                id="realtimeNotificationsBell"
                data-user-id="@currentUserIdClaim"
@@ -163,7 +196,26 @@
                     @initial
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end shadow border-0 py-1 navbar-left-user-menu" aria-labelledby="navbarUserMenu">
-                    <li class="px-3 py-1 small text-body-secondary text-truncate" style="max-width: 16rem" title="@email">@email</li>
+                    <li class="px-3 py-2 navbar-user-menu-identity">
+                        <div class="small text-body-secondary text-truncate" style="max-width: 16rem" title="@email">@email</div>
+                        @if (!string.IsNullOrWhiteSpace(menuOrgName))
+                        {
+                            <div class="navbar-user-org mt-1" title="@menuOrgName">
+                                <span class="navbar-user-org-name">@menuOrgName</span>
+                                @if (!string.IsNullOrWhiteSpace(menuOrgStatus))
+                                {
+                                    <span class="org-status-pill org-status-pill--@menuOrgStatus.ToLowerInvariant()">@menuOrgStatus</span>
+                                }
+                            </div>
+                        }
+                        else if (isBusinessAdmin)
+                        {
+                            <div class="navbar-user-org mt-1">
+                                <span class="navbar-user-org-name">Platform</span>
+                                <span class="org-status-pill org-status-pill--active">Business Admin</span>
+                            </div>
+                        }
+                    </li>
                     <li><hr class="dropdown-divider my-1" /></li>
                     <li>
                         <a class="dropdown-item small rounded" asp-page="/Account/Profile">Profile</a>
@@ -204,7 +256,9 @@
         </div>
 
         <nav class="project-nav">
-            <a class="@(isNavKanban ? "active" : string.Empty)" asp-page="/Dashboard">Workspace</a>
+            <a class="@(isNavKanban ? "active" : string.Empty)" asp-page="/Dashboard">@(isPlatformOnly ? "Platform" : "Workspace")</a>
+            @if (!isPlatformOnly)
+            {
             <a class="@(string.Equals(pathNoQuery, "/Search", StringComparison.OrdinalIgnoreCase) ? "active" : string.Empty)" asp-page="/Search/Index">Search</a>
             <div class="project-nav-group">
                 <button type="button"
@@ -231,7 +285,7 @@
                                 <a class="project-nav-grandchild @(IsActiveProjectPage("Details", p.Id) ? "active" : string.Empty)"
                                    asp-page="/Projects/Details"
                                    asp-route-id="@p.Id">Overview</a>
-                                @if (isScrum)
+                                @if (isScrum && hasSprintBoardFeature)
                                 {
                                     <a class="project-nav-grandchild @(IsActiveProjectPage("Backlog", p.Id) ? "active" : string.Empty)"
                                        asp-page="/Projects/Backlog"
@@ -240,7 +294,7 @@
                                        asp-page="/Projects/SprintBoard"
                                        asp-route-id="@p.Id">Sprint board</a>
                                 }
-                                @if (canViewReports)
+                                @if (canViewReports && hasReportsFeature)
                                 {
                                     <a class="project-nav-grandchild @(IsActiveProjectPage("Reports", p.Id) ? "active" : string.Empty)"
                                        asp-page="/Projects/Reports"
@@ -251,9 +305,12 @@
                                     <a class="project-nav-grandchild @(IsActiveProjectPage("Workflow", p.Id) ? "active" : string.Empty)"
                                        asp-page="/Projects/Workflow"
                                        asp-route-id="@p.Id">Workflow</a>
-                                    <a class="project-nav-grandchild @(IsActiveProjectPage("Integrations", p.Id) ? "active" : string.Empty)"
-                                       asp-page="/Projects/Integrations"
-                                       asp-route-id="@p.Id">Integrations</a>
+                                    @if (hasIntegrationsFeature)
+                                    {
+                                        <a class="project-nav-grandchild @(IsActiveProjectPage("Integrations", p.Id) ? "active" : string.Empty)"
+                                           asp-page="/Projects/Integrations"
+                                           asp-route-id="@p.Id">Integrations</a>
+                                    }
                                     <a class="project-nav-grandchild @(IsActiveProjectPage("Metadata", p.Id) ? "active" : string.Empty)"
                                        asp-page="/Projects/Metadata"
                                        asp-route-id="@p.Id">Metadata</a>
@@ -271,11 +328,18 @@
             {
                 <a class="@(isNavTimesheet ? "active" : string.Empty)" asp-page="/Timesheets/Team">Timesheet</a>
             }
-            @if (canManageUsers)
+            }
+            @if (isBusinessAdmin)
+            {
+                <a class="@(isNavAdminOrgs ? "active" : string.Empty)" asp-page="/Admin/Organizations/Index">Organizations</a>
+                <a class="@(isNavAdminPlans ? "active" : string.Empty)" asp-page="/Admin/Plans/Index">Plans</a>
+                <a class="@(isNavAdminFeatures ? "active" : string.Empty)" asp-page="/Admin/Features/Index">Features</a>
+            }
+            @if (canManageUsers && !isPlatformOnly)
             {
                 <a class="@(isNavAdminUsers ? "active" : string.Empty)" asp-page="/Admin/Users">Users</a>
             }
-            @if (canEditWorkItems)
+            @if (canEditWorkItems && !isPlatformOnly)
             {
                 <a class="@(isNavCreateIssue ? "active" : string.Empty)" asp-page="/Issues/Create">Create issue</a>
             }
@@ -335,7 +399,7 @@
     </script>
     @if (User.Identity?.IsAuthenticated == true)
     {
-        if (isAdmin)
+        if (isAdmin || isBusinessAdmin)
         {
             <script>window.workopsTimesheetReminder = { disabled: true };</script>
         }

@@ -114,6 +114,7 @@ public sealed class SlidingSessionMiddleware
 
         var emailNorm = email.Trim().ToLowerInvariant();
         var permissions = await _repository.GetPermissionsForRoleAsync(role);
+        var login = await _repository.GetUserLoginContextByEmailAsync(emailNorm);
         _jwt.SetAuthCookies(
             context,
             session.UserId,
@@ -122,7 +123,10 @@ public sealed class SlidingSessionMiddleware
             permissions,
             sessionId,
             newRaw,
-            AuthCookies.IsRememberMeFromRequest(context.Request));
+            AuthCookies.IsRememberMeFromRequest(context.Request),
+            login?.OrgId,
+            login?.OrgStatus,
+            login?.OrgName);
 
         await _next(context);
     }
@@ -169,6 +173,7 @@ public sealed class SlidingSessionMiddleware
 
         if (p.StartsWith("/login", StringComparison.OrdinalIgnoreCase) ||
             p.StartsWith("/signup", StringComparison.OrdinalIgnoreCase) ||
+            p.StartsWith("/register", StringComparison.OrdinalIgnoreCase) ||
             p.StartsWith("/logout", StringComparison.OrdinalIgnoreCase))
         {
             return true;

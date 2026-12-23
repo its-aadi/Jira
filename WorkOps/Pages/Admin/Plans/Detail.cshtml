@@ -1,0 +1,123 @@
+@page "/admin/plans/{id:int?}"
+@model WorkOps.Pages.Admin.Plans.DetailModel
+@{
+    ViewData["Title"] = Model.IsNew ? "New plan" : "Edit plan";
+    ViewData["LeftNav"] = "adminPlans";
+    var selected = new HashSet<string>(Model.Input.FeatureCodes ?? [], StringComparer.OrdinalIgnoreCase);
+}
+
+<section class="create-page org-admin-page">
+    <div class="breadcrumbs-row">
+        <a asp-page="./Index">Plans</a>
+        <span>/</span>
+        <span>@(Model.IsNew ? "New" : Model.Input.Name)</span>
+    </div>
+
+    <div class="create-layout">
+        <div class="create-form-card">
+            <h1>@(Model.IsNew ? "New subscription plan" : "Edit subscription plan")</h1>
+            <p class="page-muted">
+                Features and marketing copy are stored on the plan. Changes apply immediately to organizations on this plan.
+            </p>
+
+            <form method="post" class="mt-4" novalidate>
+                <div asp-validation-summary="ModelOnly" class="validation-summary-errors mb-3"></div>
+                <div class="field-grid">
+                    <div class="form-field">
+                        <label asp-for="Input.Code"></label>
+                        <input asp-for="Input.Code" />
+                        <span asp-validation-for="Input.Code" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.Name"></label>
+                        <input asp-for="Input.Name" />
+                        <span asp-validation-for="Input.Name" class="text-danger"></span>
+                    </div>
+                    <div class="form-field full">
+                        <label asp-for="Input.Description"></label>
+                        <textarea asp-for="Input.Description" rows="3"></textarea>
+                        <span asp-validation-for="Input.Description" class="text-danger"></span>
+                    </div>
+                    <div class="form-field full">
+                        <label asp-for="Input.Tagline"></label>
+                        <input asp-for="Input.Tagline" />
+                        <span asp-validation-for="Input.Tagline" class="text-danger"></span>
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.PriceAmount"></label>
+                        <input asp-for="Input.PriceAmount" placeholder="$9" />
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.PricePeriod"></label>
+                        <input asp-for="Input.PricePeriod" placeholder="/ user / month" />
+                    </div>
+                    <div class="form-field full">
+                        <label asp-for="Input.SeatNote"></label>
+                        <input asp-for="Input.SeatNote" />
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.BadgeText"></label>
+                        <input asp-for="Input.BadgeText" placeholder="Most popular" />
+                    </div>
+                    <div class="form-field">
+                        <label asp-for="Input.SortOrder"></label>
+                        <input asp-for="Input.SortOrder" type="number" />
+                    </div>
+                    <div class="form-field">
+                        <label class="d-flex align-items-center gap-2">
+                            <input asp-for="Input.IsFeatured" />
+                            <span>Featured on landing page</span>
+                        </label>
+                    </div>
+                    <div class="form-field">
+                        <label class="d-flex align-items-center gap-2">
+                            <input asp-for="Input.IsActive" />
+                            <span>Active (selectable at registration)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <h2 class="section-title">Included features</h2>
+                <ul class="org-simple-list">
+                    @foreach (var f in Model.CatalogFeatures.Where(x => x.IsActive))
+                    {
+                        <li>
+                            <label class="d-flex align-items-start gap-2">
+                                <input type="checkbox"
+                                       name="Input.FeatureCodes"
+                                       value="@f.Code"
+                                       checked="@selected.Contains(f.Code)" />
+                                <span>
+                                    <strong>@f.Name</strong>
+                                    <code class="page-muted">@f.Code</code>
+                                    @if (!string.IsNullOrWhiteSpace(f.Description))
+                                    {
+                                        <div class="page-muted" style="font-size:12px;">@f.Description</div>
+                                    }
+                                </span>
+                            </label>
+                        </li>
+                    }
+                </ul>
+
+                <div class="mt-4 d-flex gap-2">
+                    <button type="submit" class="WorkOps-button WorkOps-button-primary">Save plan</button>
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="./Index">Cancel</a>
+                </div>
+            </form>
+        </div>
+
+        <aside class="create-help">
+            <div class="side-section">
+                <label class="side-label">Live entitlements</label>
+                <div class="side-value">
+                    Organizations on this plan receive included features automatically. Per-org overrides on the organization detail page still win when set.
+                </div>
+            </div>
+        </aside>
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

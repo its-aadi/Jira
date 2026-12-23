@@ -2,73 +2,155 @@
 @model WorkOps.Pages.Account.ProfileModel
 @{
     ViewData["Title"] = "Your profile";
+    var org = Model.Organization;
+    var designationLine = string.IsNullOrWhiteSpace(Model.Designation)
+        ? Model.RoleLabel
+        : Model.Designation;
 }
 
-<div class="profile-page p-3 p-md-4" style="max-width: 860px;">
-    <h1 class="h4 mb-1">Your profile</h1>
-    <p class="text-body-secondary small mb-4">Review your account identity, current session, and effective permissions.</p>
-
-    <div class="row g-3">
-        <div class="col-12 col-lg-7">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body">
-                    <h2 class="h6 mb-3">Identity</h2>
-                    <dl class="row mb-0 small">
-                        <dt class="col-sm-4 text-body-secondary">Email</dt>
-                        <dd class="col-sm-8">@(Model.Email ?? "—")</dd>
-
-                        <dt class="col-sm-4 text-body-secondary">User id</dt>
-                        <dd class="col-sm-8 font-monospace">@(Model.UserId ?? "—")</dd>
-
-                        <dt class="col-sm-4 text-body-secondary">Role</dt>
-                        <dd class="col-sm-8"><span class="badge text-bg-primary-subtle text-primary-emphasis">@Model.Role</span></dd>
-
-                        <dt class="col-sm-4 text-body-secondary">Session id</dt>
-                        <dd class="col-sm-8 font-monospace small text-break">@(Model.SessionId ?? "—")</dd>
-                    </dl>
-                </div>
-            </div>
-        </div>
-
-        <div class="col-12 col-lg-5">
-            <div class="card border-0 shadow-sm h-100">
-                <div class="card-body">
-                    <h2 class="h6 mb-3">Quick actions</h2>
-                    <div class="d-grid gap-2">
-                        <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Dashboard">Open workspace</a>
-                        <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Account/ChangePassword">Change password</a>
-                        <a class="WorkOps-button WorkOps-button-secondary" asp-page="/PrivacyPolicies">Privacy policies</a>
-                        <a class="WorkOps-button WorkOps-button-primary" href="/logout">Sign out</a>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="col-12">
-            <div class="card border-0 shadow-sm">
-                <div class="card-body">
-                    <h2 class="h6 mb-3">Effective permissions</h2>
-                    @if (Model.PermissionViews.Count == 0)
-                    {
-                        <p class="small text-body-secondary mb-0">No explicit permission claims found in this session token.</p>
-                    }
-                    else
-                    {
-                        <div class="d-flex flex-column gap-2">
-                            @foreach (var p in Model.PermissionViews)
-                            {
-                                <div class="border rounded p-2">
-                                    <div class="d-flex justify-content-between gap-2 align-items-baseline">
-                                        <strong>@p.Title</strong>
-                                        <span class="badge rounded-pill text-bg-light border">@p.Code</span>
-                                    </div>
-                                    <div class="small text-body-secondary mt-1">@p.Description</div>
-                                </div>
-                            }
-                        </div>
-                    }
-                </div>
-            </div>
-        </div>
+<section class="create-page profile-page">
+    <div class="breadcrumbs-row">
+        <span>Workspace</span>
+        <span>/</span>
+        <span>Your profile</span>
     </div>
-</div>
+
+    <header class="profile-hero">
+        <div class="profile-hero-main">
+            <div class="profile-avatar" aria-hidden="true">@Model.Initials</div>
+            <div>
+                <p class="profile-kicker">Account</p>
+                <h1>@Model.FullName</h1>
+                <p class="page-muted">@designationLine</p>
+                <div class="profile-hero-meta">
+                    @if (!string.IsNullOrWhiteSpace(Model.Email))
+                    {
+                        <span class="profile-chip profile-chip--org">@Model.Email</span>
+                    }
+                    <span class="profile-chip">@Model.RoleLabel</span>
+                    @if (org is not null)
+                    {
+                        <span class="profile-chip profile-chip--org">@org.Name</span>
+                        <span class="org-status-pill org-status-pill--@org.Status.ToLowerInvariant()">@org.Status</span>
+                    }
+                    else if (Model.IsBusinessAdmin)
+                    {
+                        <span class="profile-chip profile-chip--platform">Platform</span>
+                    }
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <div class="create-layout profile-layout">
+        <div class="profile-main">
+            <article class="create-form-card profile-card">
+                <div class="profile-card-head">
+                    <h2>Identity</h2>
+                    <p class="page-muted">Name, designation, and account details for this login.</p>
+                </div>
+                <dl class="profile-dl">
+                    <div>
+                        <dt>First name</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(Model.FirstName) ? "—" : Model.FirstName)</dd>
+                    </div>
+                    <div>
+                        <dt>Last name</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(Model.LastName) ? "—" : Model.LastName)</dd>
+                    </div>
+                    <div>
+                        <dt>Designation</dt>
+                        <dd>@(string.IsNullOrWhiteSpace(Model.Designation) ? "—" : Model.Designation)</dd>
+                    </div>
+                    <div>
+                        <dt>Email</dt>
+                        <dd>@(Model.Email ?? "—")</dd>
+                    </div>
+                    <div>
+                        <dt>Role</dt>
+                        <dd>@Model.RoleLabel</dd>
+                    </div>
+                    <div>
+                        <dt>Status</dt>
+                        <dd>@(Model.IsActive ? "Active" : "Inactive")</dd>
+                    </div>
+                </dl>
+            </article>
+
+            <article class="create-form-card profile-card">
+                <div class="profile-card-head">
+                    <h2>Organization</h2>
+                    <p class="page-muted">
+                        @(Model.IsBusinessAdmin
+                            ? "Business Admins are not members of an organization unless they enter a tenant context."
+                            : "The workspace this account belongs to.")
+                    </p>
+                </div>
+                @if (org is not null)
+                {
+                    <dl class="profile-dl">
+                        <div>
+                            <dt>Name</dt>
+                            <dd>@org.Name</dd>
+                        </div>
+                        <div>
+                            <dt>Status</dt>
+                            <dd>
+                                <span class="org-status-pill org-status-pill--@org.Status.ToLowerInvariant()">@org.Status</span>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Domain</dt>
+                            <dd>@(string.IsNullOrWhiteSpace(org.Domain) ? "—" : org.Domain)</dd>
+                        </div>
+                        <div>
+                            <dt>Contact</dt>
+                            <dd>@org.ContactEmail</dd>
+                        </div>
+                    </dl>
+                    @if (Model.IsBusinessAdmin)
+                    {
+                        <p class="profile-note">You are viewing this organization through an entered admin context, not as a member.</p>
+                    }
+                }
+                else if (Model.IsBusinessAdmin)
+                {
+                    <div class="profile-empty">
+                        <strong>Platform administrator</strong>
+                        <p>This account is not tied to any organization. Open Organizations to approve tenants or enter a context.</p>
+                        <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Admin/Organizations/Index">Manage organizations</a>
+                    </div>
+                }
+                else
+                {
+                    <div class="profile-empty">
+                        <strong>No organization linked</strong>
+                        <p>This account is not assigned to a workspace yet. Ask an administrator to complete onboarding.</p>
+                    </div>
+                }
+            </article>
+        </div>
+
+        <aside class="create-help profile-side">
+            <div class="side-section">
+                <label class="side-label">Session</label>
+                <div class="side-value">You are signed in now. Changing password or signing out ends this session on this device.</div>
+            </div>
+            <div class="side-section">
+                <label class="side-label">Quick actions</label>
+                <div class="profile-side-actions">
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Account/ChangePassword">Change password</a>
+                    <a class="WorkOps-button WorkOps-button-secondary" asp-page="/PrivacyPolicies">Privacy policies</a>
+                    <a class="WorkOps-button WorkOps-button-ghost profile-signout" href="/logout">Sign out</a>
+                </div>
+            </div>
+            @if (org is not null)
+            {
+                <div class="side-section">
+                    <label class="side-label">Workspace</label>
+                    <div class="side-value">@org.Name · @org.UserCount users · @org.ProjectCount projects</div>
+                </div>
+            }
+        </aside>
+    </div>
+</section>

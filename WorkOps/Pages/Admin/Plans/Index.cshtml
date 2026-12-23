@@ -1,0 +1,64 @@
+@page "/admin/plans"
+@model WorkOps.Pages.Admin.Plans.IndexModel
+@{
+    ViewData["Title"] = "Subscription plans";
+    ViewData["LeftNav"] = "adminPlans";
+}
+
+<section class="board-page org-admin-page">
+    <header class="board-header">
+        <div>
+            <h1>Subscription plans</h1>
+            <p class="dashboard-subtitle">
+                Master plans that bundle application features. Landing, registration, and access checks all read from these plans.
+            </p>
+        </div>
+        <div class="board-header-actions">
+            <a class="WorkOps-button WorkOps-button-primary" asp-page="./Detail">New plan</a>
+        </div>
+    </header>
+
+    @if (Model.Plans.Count == 0)
+    {
+        <div class="tracker-empty-state">
+            <h2>No plans yet</h2>
+            <p>Create a plan and attach features from the catalog.</p>
+        </div>
+    }
+    else
+    {
+        <div class="tracker-table-wrap">
+            <table class="tracker-table">
+                <thead>
+                    <tr>
+                        <th>Plan</th>
+                        <th>Code</th>
+                        <th>Features</th>
+                        <th>Status</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var plan in Model.Plans)
+                    {
+                        <tr>
+                            <td>
+                                <strong>@plan.Name</strong>
+                                @if (!string.IsNullOrWhiteSpace(plan.Description))
+                                {
+                                    <div class="page-muted" style="font-size:12px;">@plan.Description</div>
+                                }
+                            </td>
+                            <td><code>@plan.Code</code></td>
+                            <td>@plan.FeatureCount</td>
+                            <td>@(plan.IsActive ? "Active" : "Inactive")</td>
+                            <td>
+                                <a class="WorkOps-button WorkOps-button-secondary WorkOps-button-xs" asp-page="./Detail" asp-route-id="@plan.Id">Edit</a>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

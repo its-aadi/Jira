@@ -19,10 +19,25 @@
 
     <header class="board-header">
         <div>
-            <h1>Workspace dashboard</h1>
-            <p class="dashboard-subtitle">Live snapshot of your workspace — hover charts for details</p>
+            @if (Model.Persona == DashboardPersona.BusinessAdmin)
+            {
+                <h1>Platform dashboard</h1>
+                <p class="dashboard-subtitle">Organization onboarding, subscriptions, and cross-tenant health</p>
+            }
+            else
+            {
+                <h1>Workspace dashboard</h1>
+                <p class="dashboard-subtitle">Live snapshot of your workspace — hover charts for details</p>
+            }
         </div>
-        @if (canEditWorkItems)
+        @if (Model.Persona == DashboardPersona.BusinessAdmin)
+        {
+            <div class="board-header-actions d-flex gap-2 flex-wrap">
+                <a class="WorkOps-button WorkOps-button-primary" asp-page="/Admin/Organizations/Index">Organizations</a>
+                <a class="WorkOps-button WorkOps-button-secondary" asp-page="/Admin/Features/Index">Features</a>
+            </div>
+        }
+        else if (canEditWorkItems)
         {
             <div class="board-header-actions d-flex gap-2 flex-wrap">
                 <a class="WorkOps-button WorkOps-button-primary" asp-page="/Issues/Create">Create issue</a>
@@ -34,8 +49,28 @@
         }
     </header>
 
-    <div class="dashboard-metrics">
-        @if (Model.Persona == DashboardPersona.Admin)
+    <div class="dashboard-metrics@(Model.Persona == DashboardPersona.BusinessAdmin ? " dashboard-metrics--platform" : null)">
+        @if (Model.Persona == DashboardPersona.BusinessAdmin)
+        {
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Pending approvals</span>
+                <span class="dashboard-metric-value" data-count="@kpis.PendingOrgCount">0</span>
+            </div>
+            <div class="dashboard-metric dashboard-metric--alert" tabindex="0">
+                <span class="dashboard-metric-label">Aging pending</span>
+                <span class="dashboard-metric-value" data-count="@kpis.AgingPendingOrgCount">0</span>
+                <span class="dashboard-metric-hint">Waiting over 7 days</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Active orgs</span>
+                <span class="dashboard-metric-value" data-count="@kpis.ActiveOrgCount">0</span>
+            </div>
+            <div class="dashboard-metric" tabindex="0">
+                <span class="dashboard-metric-label">Suspended</span>
+                <span class="dashboard-metric-value" data-count="@kpis.SuspendedOrgCount">0</span>
+            </div>
+        }
+        else if (Model.Persona == DashboardPersona.Admin)
         {
             <div class="dashboard-metric" tabindex="0">
                 <span class="dashboard-metric-label">Active users</span>
@@ -99,7 +134,42 @@
         }
     </div>
 
-    @if (Model.Persona == DashboardPersona.Admin)
+    @if (Model.Persona == DashboardPersona.BusinessAdmin)
+    {
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("Organizations by status", $"Total {kpis.TotalOrgCount} · including {kpis.RejectedOrgCount} rejected", "chart-orgs-by-status", "Organizations by status chart", kpis.OrgsByStatus.Count > 0, "dashboard-chart-wrap--doughnut", "No organizations yet."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Signup pulse", $"This week {kpis.NewOrgsLast7Days} · last 30 days {kpis.NewOrgsLast30Days}", "chart-signup-pulse", "Organization signup pulse chart", kpis.NewOrgsLast7Days + kpis.NewOrgsLast30Days > 0, "", "No recent signups."))
+        </div>
+        <div class="dashboard-chart-grid dashboard-chart-grid--two">
+            @await Html.PartialAsync("_DashboardChartCard", ("New organizations", "Registrations over the last 8 weeks", "chart-new-orgs", "New organizations chart", kpis.NewOrgsByWeek.Any(x => x.Count > 0), "", "No recent organization signups."))
+            @await Html.PartialAsync("_DashboardChartCard", ("Feature adoption", $"{kpis.OrgsWithCustomFeatures} orgs with custom overrides", "chart-feature-adoption", "Feature adoption chart", kpis.FeatureAdoption.Count > 0, "dashboard-chart-wrap--tall", "No feature entitlements set yet."))
+        </div>
+        <div class="dashboard-chart-card dashboard-recent-card">
+            <div class="dashboard-chart-card-head">
+                <h2 class="dashboard-section-title">Quick links</h2>
+                <span class="dashboard-chart-hint">Platform administration</span>
+            </div>
+            <ul class="dashboard-recent-list">
+                <li>
+                    <a asp-page="/Admin/Organizations/Index" asp-route-status="Pending">Review pending organizations</a>
+                    <span class="dashboard-recent-meta">@kpis.PendingOrgCount waiting · @kpis.AgingPendingOrgCount aging</span>
+                </li>
+                <li>
+                    <a asp-page="/Admin/Organizations/Index" asp-route-status="Active">Active organizations</a>
+                    <span class="dashboard-recent-meta">@kpis.ActiveOrgCount tenants</span>
+                </li>
+                <li>
+                    <a asp-page="/Admin/Organizations/Index" asp-route-status="Suspended">Suspended tenants</a>
+                    <span class="dashboard-recent-meta">@kpis.SuspendedOrgCount orgs</span>
+                </li>
+                <li>
+                    <a asp-page="/Admin/Features/Index">Manage feature catalog</a>
+                    <span class="dashboard-recent-meta">@kpis.OrgsWithCustomFeatures custom overrides</span>
+                </li>
+            </ul>
+        </div>
+    }
+    else if (Model.Persona == DashboardPersona.Admin)
     {
         <div class="dashboard-chart-grid dashboard-chart-grid--two">
             @await Html.PartialAsync("_DashboardChartCard", ("Users by role", "Hover for share %", "chart-users-by-role", "Users by role chart", kpis.UsersByRole.Count > 0, "", "No active users to display."))
@@ -187,7 +257,26 @@
 </section>
 
 @section Scripts {
-    @if (Model.Persona == DashboardPersona.Admin || Model.Persona == DashboardPersona.ProjectAdmin || Model.Persona == DashboardPersona.Reader)
+    @if (Model.Persona == DashboardPersona.BusinessAdmin)
+    {
+        @if (kpis.OrgsByStatus.Count > 0)
+        {
+            <script type="application/json" id="dash-data-orgs-by-status">@Html.Raw(Model.OrgsByStatusChartJson)</script>
+        }
+        @if (kpis.FeatureAdoption.Count > 0)
+        {
+            <script type="application/json" id="dash-data-feature-adoption">@Html.Raw(Model.FeatureAdoptionChartJson)</script>
+        }
+        @if (kpis.NewOrgsByWeek.Any(x => x.Count > 0))
+        {
+            <script type="application/json" id="dash-data-new-orgs">@Html.Raw(Model.NewOrgsByWeekChartJson)</script>
+        }
+        @if (kpis.NewOrgsLast7Days + kpis.NewOrgsLast30Days > 0)
+        {
+            <script type="application/json" id="dash-data-signup-pulse">@Html.Raw(Model.SignupPulseChartJson)</script>
+        }
+    }
+    else if (Model.Persona == DashboardPersona.Admin || Model.Persona == DashboardPersona.ProjectAdmin || Model.Persona == DashboardPersona.Reader)
     {
         @if (kpis.UsersByRole.Count > 0)
         {

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.Extensions.Options;
+using WorkOps.Models;
 using WorkOps.Options;
 using WorkOps.Services;
 
@@ -24,6 +25,12 @@ public sealed class TimesheetReminderMiddleware
     {
         if (ShouldEvaluate(context))
         {
+            if (!await repository.HasFeatureAsync(context, AppFeatureCodes.Timesheets))
+            {
+                await _next(context);
+                return;
+            }
+
             var userIdRaw = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (int.TryParse(userIdRaw, out var userId) && userId > 0)
             {
@@ -42,7 +49,7 @@ public sealed class TimesheetReminderMiddleware
             return false;
         }
 
-        if (context.User.IsAdmin())
+        if (context.User.IsExemptFromTimesheetReminder())
         {
             return false;
         }

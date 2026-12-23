@@ -36,6 +36,11 @@ public class SprintBoardModel : PageModel
 
     public async Task<IActionResult> OnGetAsync(int id)
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.SprintBoard) is { } blocked)
+        {
+            return blocked;
+        }
+
         var project = await _repository.GetProjectForEditAsync(id);
         if (project is null)
         {
@@ -74,6 +79,11 @@ public class SprintBoardModel : PageModel
 
     public async Task<IActionResult> OnPostMoveIssueAsync(int id, int issueId, string toStatus)
     {
+        if (await _repository.ForbidUnlessFeatureAsync(this, AppFeatureCodes.SprintBoard) is { } blocked)
+        {
+            return blocked;
+        }
+
         if (!User.CanEditWorkItems())
         {
             return Forbid();

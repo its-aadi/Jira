@@ -26,6 +26,10 @@ public class OnboardingModel : PageModel
     {
         ViewData["LeftNav"] = "adminUsers";
         Roles = await _repository.GetSystemRolesAsync();
+        Roles = Roles
+            .Where(r => !string.Equals(r.Code, UserRoles.BusinessAdmin, StringComparison.OrdinalIgnoreCase)
+                        || User.IsBusinessAdmin())
+            .ToList();
     }
 
     public async Task OnGetAsync()
